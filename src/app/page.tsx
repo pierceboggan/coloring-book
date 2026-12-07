@@ -149,7 +149,7 @@ export default function Home() {
               </button>
               <Link
                 href="/examples"
-                className="rounded-full border-4 border-[#A0E7E5] bg-white/90 px-8 py-4 text-lg font-semibold text-[#1DB9B3] shadow-[10px_10px_0_0_#55C6C0] transition-transform hover:translate-y-[-3px]"
+                className="rounded-full border-4 border-[#A0E7E5] bg-white/90 px-8 py-4 text-lg font-semibold text-[#0F766E] shadow-[10px_10px_0_0_#55C6C0] transition-transform hover:translate-y-[-3px]"
               >
                 Peek at Examples
               </Link>
