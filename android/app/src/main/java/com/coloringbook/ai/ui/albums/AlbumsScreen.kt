@@ -136,7 +136,7 @@ private fun AlbumCard(album: FamilyAlbum) {
             IconButton(onClick = {
                 clipboardManager.setText(AnnotatedString(album.shareCode))
             }) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code")
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy code for ${album.name}")
             }
 
             IconButton(onClick = {
@@ -147,7 +147,7 @@ private fun AlbumCard(album: FamilyAlbum) {
                 }
                 context.startActivity(Intent.createChooser(shareIntent, "Share Album"))
             }) {
-                Icon(Icons.Filled.Share, contentDescription = "Share")
+                Icon(Icons.Filled.Share, contentDescription = "Share ${album.name}")
             }
         }
     }
