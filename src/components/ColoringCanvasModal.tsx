@@ -16,16 +16,16 @@ interface ColoringCanvasModalProps {
 }
 
 const PRESET_COLOR = [
-  '#000000',
-  '#6b7280',
-  '#ef4444',
-  '#f97316',
-  '#facc15',
-  '#22c55e',
-  '#0ea5e9',
-  '#6366f1',
-  '#ec4899',
-  '#f9fafb',
+  { value: '#000000', name: 'Black' },
+  { value: '#6b7280', name: 'Gray' },
+  { value: '#ef4444', name: 'Red' },
+  { value: '#f97316', name: 'Orange' },
+  { value: '#facc15', name: 'Yellow' },
+  { value: '#22c55e', name: 'Green' },
+  { value: '#0ea5e9', name: 'Blue' },
+  { value: '#6366f1', name: 'Indigo' },
+  { value: '#ec4899', name: 'Pink' },
+  { value: '#f9fafb', name: 'White' },
 ]
 
 export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboration }: ColoringCanvasModalProps) {
@@ -427,16 +427,17 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
                 <div className="grid grid-cols-5 gap-2">
                   {PRESET_COLOR.map(color => (
                     <button
-                      key={color}
+                      key={color.value}
                       type="button"
-                      onClick={() => setBrushColor(color)}
-                      style={{ backgroundColor: color }}
+                      onClick={() => setBrushColor(color.value)}
+                      style={{ backgroundColor: color.value }}
                       className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
-                        brushColor === color ? 'border-[#3A2E39] ring-2 ring-offset-1 ring-[#3A2E39]' : 'border-white shadow-[3px_3px_0_0_rgba(0,0,0,0.08)]'
+                        brushColor === color.value ? 'border-[#3A2E39] ring-2 ring-offset-1 ring-[#3A2E39]' : 'border-white shadow-[3px_3px_0_0_rgba(0,0,0,0.08)]'
                       }`}
-                      aria-label={`Select ${color} brush`}
+                      aria-label={`${color.name} brush color`}
+                      aria-pressed={brushColor === color.value}
                     >
-                      {color === '#f9fafb' && <Droplet className="h-4 w-4 text-[#BFA3B7]" />}
+                      {color.value === '#f9fafb' && <Droplet className="h-4 w-4 text-[#BFA3B7]" />}
                     </button>
                   ))}
                 </div>
@@ -504,4 +505,3 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
     </div>
   )
 }
-
