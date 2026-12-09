@@ -10,15 +10,15 @@ import PencilKit
 import Combine
 
 @MainActor
-class ColoringCanvasViewModel: ObservableObject {
+class ColoringCanvasViewModel: NSObject, ObservableObject, PKCanvasViewDelegate {
     @Published var canvasView = PKCanvasView()
     @Published var selectedColor: UIColor = UIColor(hex: "ef4444")
     @Published var strokeWidth: CGFloat = 6.0
     @Published var selectedTool: PKInkingTool.InkType = .pen
     @Published var showSaveSuccess = false
 
-    private var drawingHistory: [PKDrawing] = []
-    private var redoStack: [PKDrawing] = []
+    @Published private var drawingHistory: [PKDrawing] = []
+    @Published private var redoStack: [PKDrawing] = []
 
     var canUndo: Bool {
         !drawingHistory.isEmpty
@@ -28,9 +28,39 @@ class ColoringCanvasViewModel: ObservableObject {
         !redoStack.isEmpty
     }
 
-    init() {
-        // Save initial state
+    override init() {
+        super.init()
+        canvasView.delegate = self
+    }
+
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
         saveDrawingState()
+    }
+
+    func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+        objectWillChange.send()
+    }
+
+    func addAccessibleStroke(start: CGPoint, end: CGPoint) {
+        let size = canvasView.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let points = [start, end].enumerated().map { index, point in
+            PKStrokePoint(
+                location: CGPoint(
+                    x: min(max(point.x, 0), 1) * (size.width - 1),
+                    y: min(max(point.y, 0), 1) * (size.height - 1)
+                ),
+                timeOffset: Double(index) * 0.1,
+                size: CGSize(width: strokeWidth, height: strokeWidth),
+                opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2
+            )
+        }
+        let stroke = PKStroke(
+            ink: PKInk(selectedTool, color: selectedColor),
+            path: PKStrokePath(controlPoints: points, creationDate: Date())
+        )
+        saveDrawingState()
+        canvasView.drawing = PKDrawing(strokes: canvasView.drawing.strokes + [stroke])
     }
 
     func undo() {
@@ -109,7 +139,7 @@ class ColoringCanvasViewModel: ObservableObject {
 
     func resetCanvasForNewPage() {
         canvasView.drawing = PKDrawing()
-        drawingHistory = [PKDrawing()]
+        drawingHistory.removeAll()
         redoStack.removeAll()
     }
 }

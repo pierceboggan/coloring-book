@@ -2,6 +2,7 @@ package com.coloringbook.ai.ui.canvas
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -98,6 +99,17 @@ class ColoringCanvasViewModel @Inject constructor(
             strokeWidth = _strokeWidth.value,
         )
         updateRenderPaths()
+    }
+
+    fun addAccessibleStroke(start: Offset, end: Offset, canvasSize: IntSize) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) return
+        fun position(point: Offset) = Offset(
+            point.x.coerceIn(0f, 1f) * (canvasSize.width - 1),
+            point.y.coerceIn(0f, 1f) * (canvasSize.height - 1),
+        )
+        onDrawStart(position(start))
+        onDrawMove(position(end))
+        onDrawEnd()
     }
 
     fun onDrawMove(offset: Offset) {

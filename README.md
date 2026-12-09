@@ -22,6 +22,17 @@ You can then download individual pages, remix them with different prompts, or bu
 
 Start with a well-lit photo where the subject stands out from the background. A simple scene gives you more room to color, especially when printing pages for younger children.
 
+### Drawing Without Dragging
+
+In the coloring studio on web, iOS, or Android, open **Draw without dragging**.
+Set the start and end horizontal/vertical positions (0-100% of the canvas), then
+activate **Draw stroke** to add a straight stroke with the current brush color and
+size. Horizontal positions run left to right; vertical positions run top to bottom.
+On web, Tab to the sliders and use arrow keys to adjust, then Enter or Space to
+activate buttons. The native sliders and buttons also support VoiceOver, Switch
+Control, and TalkBack navigation. **Undo last stroke** and **Clear canvas** manage
+these strokes just like direct touch, mouse, or Pencil drawing.
+
 ## Platforms
 
 | | Web | iOS | Android |

@@ -16,6 +16,12 @@ struct ColoringCanvasView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel = ColoringCanvasViewModel()
     @State private var currentPageIndex: Int
+    @State private var showStrokeControls = false
+    @State private var startX = 25.0
+    @State private var startY = 50.0
+    @State private var endX = 75.0
+    @State private var endY = 50.0
+    @State private var strokeStatus = ""
 
     init(image: ColoringImage, galleryImages: [ColoringImage]? = nil, initialIndex: Int = 0) {
         self.image = image
@@ -117,6 +123,7 @@ struct ColoringCanvasView: View {
                             }
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
+                        .accessibilityHidden(true)
 
                         // Drawing canvas overlay
                         CanvasView(
@@ -126,6 +133,8 @@ struct ColoringCanvasView: View {
                             strokeWidth: viewModel.strokeWidth
                         )
                         .frame(width: geometry.size.width, height: geometry.size.height)
+                        .accessibilityLabel("Drawing canvas for \(displayedImage.name)")
+                        .accessibilityHint("Use Draw without dragging to create strokes with accessible controls.")
                     }
                 }
                 .padding()
@@ -136,6 +145,11 @@ struct ColoringCanvasView: View {
                         .stroke(Color(hex: "A0E7E5"), lineWidth: 4)
                 )
                 .padding()
+
+                Button("Draw without dragging") {
+                    showStrokeControls = true
+                }
+                .padding(.bottom, 8)
 
                 // Tool palette
                 ColoringToolPalette(
@@ -154,8 +168,57 @@ struct ColoringCanvasView: View {
             }
         }
         .navigationBarHidden(true)
+        .sheet(isPresented: $showStrokeControls) {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Choose start and end positions, then draw a straight stroke using your current brush. Horizontal runs left to right; vertical runs top to bottom. Positions are percentages of the canvas.")
+                        strokeSlider("Start horizontal", value: $startX)
+                        strokeSlider("Start vertical", value: $startY)
+                        strokeSlider("End horizontal", value: $endX)
+                        strokeSlider("End vertical", value: $endY)
+                        Button("Draw stroke") {
+                            viewModel.addAccessibleStroke(
+                                start: CGPoint(x: startX / 100, y: startY / 100),
+                                end: CGPoint(x: endX / 100, y: endY / 100)
+                            )
+                            strokeStatus = "Stroke drawn from \(Int(startX)), \(Int(startY)) percent to \(Int(endX)), \(Int(endY)) percent."
+                            UIAccessibility.post(notification: .announcement, argument: strokeStatus)
+                        }
+                        .disabled(viewModel.canvasView.bounds.width <= 0 || viewModel.canvasView.bounds.height <= 0)
+                        Button("Undo last stroke") {
+                            viewModel.undo()
+                            strokeStatus = "Last stroke undone."
+                            UIAccessibility.post(notification: .announcement, argument: strokeStatus)
+                        }
+                        .disabled(!viewModel.canUndo)
+                        Button("Clear canvas") {
+                            viewModel.clearCanvas()
+                            strokeStatus = "Canvas cleared."
+                            UIAccessibility.post(notification: .announcement, argument: strokeStatus)
+                        }
+                        Text(strokeStatus)
+                    }
+                }
+                .navigationTitle("Draw without dragging")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showStrokeControls = false }
+                    }
+                }
+            }
+        }
         .onChange(of: currentPageIndex) { _ in
             viewModel.resetCanvasForNewPage()
+        }
+    }
+
+    private func strokeSlider(_ title: String, value: Binding<Double>) -> some View {
+        VStack(alignment: .leading) {
+            Text("\(title): \(Int(value.wrappedValue))%")
+            Slider(value: value, in: 0...100, step: 1)
+                .accessibilityLabel(title)
+                .accessibilityValue("\(Int(value.wrappedValue)) percent")
         }
     }
 }
@@ -180,6 +243,7 @@ struct ColoringCanvasHeader: View {
                     .font(.title2)
                     .foregroundColor(Color(hex: "FF6F91"))
             }
+            .accessibilityLabel("Close coloring canvas")
 
             Spacer()
 
@@ -201,6 +265,7 @@ struct ColoringCanvasHeader: View {
                 }
                 .disabled(!canUndo)
                 .opacity(canUndo ? 1 : 0.3)
+                .accessibilityLabel("Undo last stroke")
 
                 Button(action: onRedo) {
                     Image(systemName: "arrow.uturn.forward")
@@ -208,11 +273,13 @@ struct ColoringCanvasHeader: View {
                 }
                 .disabled(!canRedo)
                 .opacity(canRedo ? 1 : 0.3)
+                .accessibilityLabel("Redo stroke")
 
                 Button(action: onClear) {
                     Image(systemName: "trash")
                         .font(.title3)
                 }
+                .accessibilityLabel("Clear canvas")
 
                 Button {
                     isSaving = true
@@ -229,6 +296,7 @@ struct ColoringCanvasHeader: View {
                             .font(.title3)
                     }
                 }
+                .accessibilityLabel("Save artwork")
             }
             .foregroundColor(Color(hex: "1DB9B3"))
         }
@@ -255,6 +323,7 @@ struct ColoringToolPalette: View {
         UIColor(hex: "ec4899"), // Pink
         UIColor(hex: "f9fafb"), // White
     ]
+    private let colorNames = ["Black", "Gray", "Red", "Orange", "Yellow", "Green", "Blue", "Indigo", "Pink", "White"]
 
     var body: some View {
         VStack(spacing: 16) {
@@ -266,7 +335,8 @@ struct ColoringToolPalette: View {
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
-                        ForEach(presetColors, id: \.self) { color in
+                        ForEach(presetColors.indices, id: \.self) { index in
+                            let color = presetColors[index]
                             Button {
                                 selectedColor = color
                             } label: {
@@ -283,10 +353,12 @@ struct ColoringToolPalette: View {
                                     )
                                     .shadow(radius: 3)
                             }
+                            .accessibilityLabel("\(colorNames[index]) brush")
+                            .accessibilityAddTraits(selectedColor == color ? .isSelected : [])
                         }
 
                         // Color picker
-                        ColorPicker("", selection: Binding(
+                        ColorPicker("Custom brush color", selection: Binding(
                             get: { Color(uiColor: selectedColor) },
                             set: { selectedColor = UIColor($0) }
                         ))
@@ -318,6 +390,8 @@ struct ColoringToolPalette: View {
 
                 Slider(value: $strokeWidth, in: 2...30)
                     .tint(Color(hex: "FF6F91"))
+                    .accessibilityLabel("Brush size")
+                    .accessibilityValue("\(Int(strokeWidth)) pixels")
             }
 
             // Tool selector
@@ -401,6 +475,7 @@ struct CanvasView: UIViewRepresentable {
         canvasView.drawingPolicy = .anyInput
         canvasView.backgroundColor = .clear
         canvasView.isOpaque = false
+        canvasView.isAccessibilityElement = true
         return canvasView
     }
 

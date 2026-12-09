@@ -27,6 +27,7 @@ const PRESET_COLOR = [
   '#ec4899',
   '#f9fafb',
 ]
+const COLOR_NAMES = ['Black', 'Gray', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Indigo', 'Pink', 'White']
 
 export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboration }: ColoringCanvasModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -39,6 +40,8 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
   const [isImageLoaded, setIsImageLoaded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [canvasStyle, setCanvasStyle] = useState<React.CSSProperties>({})
+  const [strokePosition, setStrokePosition] = useState({ startX: 25, startY: 50, endX: 75, endY: 50 })
+  const [drawingStatus, setDrawingStatus] = useState('')
   const isCanvasReady = isImageLoaded && !loadError
 
   const collabChannelRef = useRef<RealtimeChannel | null>(null)
@@ -230,31 +233,21 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
     }
   }
 
-  const startDrawing = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    event.preventDefault()
-
+  const beginStroke = (x: number, y: number) => {
     if (!contextRef.current || !canvasRef.current || !isCanvasReady) {
       return
     }
 
+    const snapshot = canvasRef.current.toDataURL()
     setHistory(prev => {
-      const snapshot = canvasRef.current?.toDataURL()
-      if (!snapshot) {
-        return prev
-      }
-
       const next = [...prev, snapshot]
       return next.length > 15 ? next.slice(next.length - 15) : next
     })
-
-    const { x, y } = getCanvasCoordinates(event)
 
     contextRef.current.beginPath()
     contextRef.current.moveTo(x, y)
     contextRef.current.strokeStyle = brushColor
     contextRef.current.lineWidth = brushSize
-    canvasRef.current.setPointerCapture(event.pointerId)
-    setIsDrawing(true)
 
     if (collaboration?.sessionId && collaboration.userId) {
       collabChannelRef.current?.send({
@@ -272,13 +265,17 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
     }
   }
 
-  const draw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || !contextRef.current) {
-      return
-    }
-
+  const startDrawing = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     event.preventDefault()
+    if (!isCanvasReady || !canvasRef.current || !contextRef.current) return
     const { x, y } = getCanvasCoordinates(event)
+    beginStroke(x, y)
+    canvasRef.current.setPointerCapture(event.pointerId)
+    setIsDrawing(true)
+  }
+
+  const extendStroke = (x: number, y: number) => {
+    if (!contextRef.current) return
     contextRef.current.lineTo(x, y)
     contextRef.current.stroke()
 
@@ -286,27 +283,23 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
       collabChannelRef.current?.send({
         type: 'broadcast',
         event: 'stroke',
-        payload: {
-          type: 'move',
-          userId: collaboration.userId,
-          x,
-          y,
-        },
+        payload: { type: 'move', userId: collaboration.userId, x, y },
       })
     }
   }
 
-  const stopDrawing = (event?: ReactPointerEvent<HTMLCanvasElement>) => {
+  const draw = (event: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!isDrawing || !contextRef.current) {
       return
     }
 
-    contextRef.current.closePath()
-    setIsDrawing(false)
-    if (event && canvasRef.current) {
-      canvasRef.current.releasePointerCapture(event.pointerId)
-    }
+    event.preventDefault()
+    const { x, y } = getCanvasCoordinates(event)
+    extendStroke(x, y)
+  }
 
+  const finishStroke = () => {
+    contextRef.current?.closePath()
     if (collaboration?.sessionId && collaboration.userId) {
       collabChannelRef.current?.send({
         type: 'broadcast',
@@ -317,6 +310,26 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
         },
       })
     }
+  }
+
+  const stopDrawing = (event?: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawing) return
+    finishStroke()
+    setIsDrawing(false)
+    if (event && canvasRef.current?.hasPointerCapture(event.pointerId)) {
+      canvasRef.current.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const drawPositionedStroke = () => {
+    const canvas = canvasRef.current
+    if (!canvas || !contextRef.current || !isCanvasReady || isDrawing) return
+    const x = (percent: number) => percent / 100 * (canvas.width - 1)
+    const y = (percent: number) => percent / 100 * (canvas.height - 1)
+    beginStroke(x(strokePosition.startX), y(strokePosition.startY))
+    extendStroke(x(strokePosition.endX), y(strokePosition.endY))
+    finishStroke()
+    setDrawingStatus(`Stroke drawn from ${strokePosition.startX}%, ${strokePosition.startY}% to ${strokePosition.endX}%, ${strokePosition.endY}%.`)
   }
 
   const handleUndo = () => {
@@ -334,6 +347,7 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
 
         contextRef.current.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
         contextRef.current.drawImage(img, 0, 0)
+        setDrawingStatus('Last stroke undone.')
       }
       img.src = previousState
 
@@ -349,6 +363,7 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
     contextRef.current.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
     contextRef.current.drawImage(imageRef.current, 0, 0, canvasRef.current.width, canvasRef.current.height)
     setHistory([])
+    setDrawingStatus('Canvas cleared.')
   }
 
   const handleDownload = () => {
@@ -391,12 +406,16 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
             </button>
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-hidden px-8 py-6 lg:flex-row">
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-[2rem] border-4 border-[#A0E7E5] bg-[#E0F7FA]/80 p-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 py-6 md:px-8 lg:flex-row lg:overflow-hidden">
+            <div className="flex min-h-64 shrink-0 items-center justify-center overflow-auto rounded-[2rem] border-4 border-[#A0E7E5] bg-[#E0F7FA]/80 p-4 lg:min-h-0 lg:flex-1">
               <div className="relative">
                 <canvas
                   ref={canvasRef}
-                  style={canvasStyle}
+                  role="img"
+                  aria-label={`Drawing canvas for ${imageName}`}
+                  aria-describedby="canvas-instructions"
+                  aria-busy={!isCanvasReady && !loadError}
+                  style={{ ...canvasStyle, touchAction: 'none' }}
                   className={`rounded-[1.5rem] border-4 border-[#A0E7E5]/70 bg-white ${
                     isCanvasReady ? '' : 'pointer-events-none opacity-0'
                   }`}
@@ -422,10 +441,45 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
             </div>
 
             <div className="flex w-full shrink-0 flex-col gap-5 overflow-y-auto rounded-[2rem] border-4 border-[#FFB3BA] bg-[#FFE6EB]/80 p-5 lg:w-72 lg:shrink-0">
+              <details>
+                <summary className="cursor-pointer rounded-lg font-semibold text-[#3A2E39] focus-visible:outline-2 focus-visible:outline-offset-4">
+                  Draw without dragging
+                </summary>
+                <p id="canvas-instructions" className="mt-2 text-sm text-[#3A2E39]">
+                  Choose start and end positions, then draw a straight stroke. Horizontal runs left to right; vertical runs top to bottom. Positions are percentages of the page. Use arrow keys to adjust.
+                </p>
+                <fieldset disabled={!isCanvasReady || isDrawing} className="mt-3 space-y-3">
+                  <legend className="sr-only">Stroke positions</legend>
+                  {([
+                    ['startX', 'Start horizontal'],
+                    ['startY', 'Start vertical'],
+                    ['endX', 'End horizontal'],
+                    ['endY', 'End vertical'],
+                  ] as const).map(([key, label]) => (
+                    <label key={key} className="block text-sm font-semibold text-[#3A2E39]">
+                      {label}: {strokePosition[key]}%
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={strokePosition[key]}
+                        aria-label={label}
+                        aria-valuetext={`${strokePosition[key]} percent`}
+                        onChange={event => setStrokePosition(prev => ({ ...prev, [key]: Number(event.target.value) }))}
+                        className="block w-full accent-[#FF6F91]"
+                      />
+                    </label>
+                  ))}
+                  <button type="button" onClick={drawPositionedStroke} className="w-full rounded-full border-2 border-[#3A2E39] bg-white px-4 py-2 font-semibold text-[#3A2E39] disabled:opacity-60">
+                    Draw stroke
+                  </button>
+                </fieldset>
+              </details>
+              <p role="status" className="sr-only">{drawingStatus}</p>
               <div>
                 <h3 className="mb-2 text-sm font-semibold uppercase tracking-widest text-[#FF6F91]">Brush color</h3>
                 <div className="grid grid-cols-5 gap-2">
-                  {PRESET_COLOR.map(color => (
+                  {PRESET_COLOR.map((color, index) => (
                     <button
                       key={color}
                       type="button"
@@ -434,7 +488,8 @@ export function ColoringCanvasModal({ imageUrl, imageName, onClose, collaboratio
                       className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
                         brushColor === color ? 'border-[#3A2E39] ring-2 ring-offset-1 ring-[#3A2E39]' : 'border-white shadow-[3px_3px_0_0_rgba(0,0,0,0.08)]'
                       }`}
-                      aria-label={`Select ${color} brush`}
+                      aria-label={`${COLOR_NAMES[index]} brush`}
+                      aria-pressed={brushColor === color}
                     >
                       {color === '#f9fafb' && <Droplet className="h-4 w-4 text-[#BFA3B7]" />}
                     </button>
