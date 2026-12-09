@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { getAuthenticatedUserId } from '@/lib/server-auth'
 import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 
@@ -194,23 +196,27 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
   const { shareCode } = params
 
   try {
-    const body = await request.json()
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
+    let body: Record<string, unknown>
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Request body must be valid JSON' }, { status: 400 })
+    }
+
     const {
-      userId,
       downloadsEnabled,
       expiresAt,
       commentsEnabled,
       coverImageId,
-    } = body
+    } = body ?? {}
 
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'userId is required' },
-        { status: 400 }
-      )
-    }
-
-    const { data: album, error } = await supabase
+    const { data: album, error } = await supabaseAdmin
       .from('family_albums')
       .select('*')
       .eq('share_code', shareCode)
@@ -241,8 +247,33 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.comments_enabled = commentsEnabled
     }
 
-    if (typeof coverImageId === 'string' || coverImageId === null) {
-      updates.cover_image_id = coverImageId ?? null
+    if (typeof coverImageId === 'string') {
+      const [{ data: ownedCover, error: ownedError }, { data: albumCover, error: membershipError }] =
+        await Promise.all([
+          supabaseAdmin
+            .from('images')
+            .select('id')
+            .eq('id', coverImageId)
+            .eq('user_id', userId)
+            .maybeSingle(),
+          supabaseAdmin
+            .from('album_images')
+            .select('image_id')
+            .eq('album_id', album.id)
+            .eq('image_id', coverImageId)
+            .maybeSingle(),
+        ])
+
+      if (ownedError || membershipError || !ownedCover || !albumCover) {
+        return NextResponse.json(
+          { error: 'Cover image must be one of your images in this album' },
+          { status: 403 }
+        )
+      }
+
+      updates.cover_image_id = coverImageId
+    } else if (coverImageId === null) {
+      updates.cover_image_id = null
     }
 
     if (typeof expiresAt === 'string') {
@@ -270,7 +301,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       })
     }
 
-    const { data: updatedAlbum, error: updateError } = await supabase
+    const { data: updatedAlbum, error: updateError } = await supabaseAdmin
       .from('family_albums')
       .update(updates)
       .eq('id', album.id)

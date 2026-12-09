@@ -2,26 +2,33 @@ import { NextRequest, NextResponse } from 'next/server'
 import { randomUUID } from 'crypto'
 import path from 'path'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { getAuthenticatedUserId } from '@/lib/server-auth'
 import { logger } from '@/lib/logger'
 
 export const runtime = 'nodejs'
 
 export async function POST(request: NextRequest) {
   try {
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
     const formData = await request.formData()
     const file = formData.get('file')
-    const userId = formData.get('userId')
+    const requestedUserId = formData.get('userId')
+
+    if (typeof requestedUserId === 'string' && requestedUserId && requestedUserId !== userId) {
+      return NextResponse.json(
+        { error: 'You do not have permission to upload for this user' },
+        { status: 403 }
+      )
+    }
 
     if (!(file instanceof File)) {
       return NextResponse.json(
         { error: 'File is required' },
-        { status: 400 }
-      )
-    }
-
-    if (typeof userId !== 'string' || !userId) {
-      return NextResponse.json(
-        { error: 'Missing userId field' },
         { status: 400 }
       )
     }

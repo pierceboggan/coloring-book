@@ -1,33 +1,104 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase-admin'
+import { getAuthenticatedUserId } from '@/lib/server-auth'
 import { logger } from '@/lib/logger'
+
+type CreateAlbumBody = {
+  title?: unknown
+  description?: unknown
+  imageIds?: unknown
+  userId?: unknown
+  coverImageId?: unknown
+  expiresAt?: unknown
+  commentsEnabled?: unknown
+  downloadsEnabled?: unknown
+}
+
+async function findUnownedImageIds(userId: string, imageIds: string[]): Promise<string[]> {
+  const { data, error } = await supabaseAdmin
+    .from('images')
+    .select('id')
+    .eq('user_id', userId)
+    .in('id', imageIds)
+
+  if (error) {
+    throw new Error(`Failed to verify image ownership: ${error.message}`)
+  }
+
+  const ownedIds = new Set((data ?? []).map((row: { id: string }) => row.id))
+  return imageIds.filter(id => !ownedIds.has(id))
+}
 
 export async function POST(request: NextRequest) {
   logger.info('API route /api/family-albums called')
-  
+
   try {
-    const body = await request.json()
-    logger.info('Request body parsed', body)
-    
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
+    let body: CreateAlbumBody
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json({ error: 'Request body must be valid JSON' }, { status: 400 })
+    }
+
     const {
       title,
       description,
       imageIds,
-      userId,
+      userId: requestedUserId,
       coverImageId,
       expiresAt,
       commentsEnabled,
       downloadsEnabled,
-    } = body
+    } = body ?? {}
 
-    if (!title || !imageIds || !userId) {
+    if (requestedUserId !== undefined && requestedUserId !== null && requestedUserId !== userId) {
       return NextResponse.json(
-        { error: 'Title, imageIds, and userId are required' },
+        { error: 'You do not have permission to create albums for this user' },
+        { status: 403 }
+      )
+    }
+
+    if (
+      typeof title !== 'string' ||
+      !title.trim() ||
+      !Array.isArray(imageIds) ||
+      imageIds.length === 0 ||
+      !imageIds.every(id => typeof id === 'string' && id)
+    ) {
+      return NextResponse.json(
+        { error: 'Title and imageIds are required' },
         { status: 400 }
       )
     }
 
-    const parsedExpiresAt = expiresAt ? new Date(expiresAt) : null
+    if (coverImageId !== undefined && coverImageId !== null && typeof coverImageId !== 'string') {
+      return NextResponse.json({ error: 'Invalid cover image' }, { status: 400 })
+    }
+
+    const uniqueImageIds = Array.from(new Set(imageIds as string[]))
+    const idsToVerify = coverImageId && !uniqueImageIds.includes(coverImageId)
+      ? [...uniqueImageIds, coverImageId]
+      : uniqueImageIds
+
+    const unownedIds = await findUnownedImageIds(userId, idsToVerify)
+    if (unownedIds.length > 0) {
+      logger.warn('❌ Rejected family album with images not owned by user', {
+        userId,
+        unownedCount: unownedIds.length,
+      })
+      return NextResponse.json(
+        { error: 'You do not have permission to use one or more of these images' },
+        { status: 403 }
+      )
+    }
+
+    const parsedExpiresAt = typeof expiresAt === 'string' && expiresAt ? new Date(expiresAt) : null
 
     if (parsedExpiresAt && Number.isNaN(parsedExpiresAt.getTime())) {
       return NextResponse.json(
@@ -36,52 +107,50 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Generate unique share code
     const shareCode = generateShareCode()
 
     logger.info('Creating family album in database...')
 
-    // Create the family album
-    const { data: albumData, error: albumError } = await supabase
+    const { data: albumData, error: albumError } = await supabaseAdmin
       .from('family_albums')
       .insert({
-        title,
-        description: description || '',
+        title: title.trim(),
+        description: typeof description === 'string' ? description : '',
         user_id: userId,
         share_code: shareCode,
         created_at: new Date().toISOString(),
         cover_image_id: coverImageId || null,
         expires_at: parsedExpiresAt ? parsedExpiresAt.toISOString() : null,
-        comments_enabled: commentsEnabled ?? true,
-        downloads_enabled: downloadsEnabled ?? true,
+        comments_enabled: typeof commentsEnabled === 'boolean' ? commentsEnabled : true,
+        downloads_enabled: typeof downloadsEnabled === 'boolean' ? downloadsEnabled : true,
       })
       .select()
       .single()
 
-    if (albumError) {
+    if (albumError || !albumData) {
       logger.error('Failed to create album', albumError)
-      throw new Error(`Failed to create album: ${albumError.message}`)
+      throw new Error('Failed to create album')
     }
 
     logger.info('Adding images to album...')
-    
-    // Add images to the album
-    const albumImageInserts = imageIds.map((imageId: string) => ({
+
+    const albumImageInserts = uniqueImageIds.map(imageId => ({
       album_id: albumData.id,
       image_id: imageId,
       created_at: new Date().toISOString()
     }))
 
-    const { error: imageError } = await supabase
+    const { error: imageError } = await supabaseAdmin
       .from('album_images')
       .insert(albumImageInserts)
 
     if (imageError) {
       logger.error('Failed to add images to album', imageError)
-      throw new Error(`Failed to add images to album: ${imageError.message}`)
+      await supabaseAdmin.from('family_albums').delete().eq('id', albumData.id)
+      throw new Error('Failed to add images to album')
     }
 
-    logger.info('Family album created successfully')
+    logger.info('✅ Family album created successfully')
 
     return NextResponse.json({
       success: true,
@@ -101,9 +170,9 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     logger.error('Error creating family album', error)
     return NextResponse.json(
-      { 
+      {
         error: error instanceof Error ? error.message : 'Failed to create family album',
-        success: false 
+        success: false
       },
       { status: 500 }
     )
@@ -111,20 +180,24 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url)
-  const userId = searchParams.get('userId')
-
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'userId is required' },
-      { status: 400 }
-    )
-  }
-
   try {
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
+    const requestedUserId = request.nextUrl.searchParams.get('userId')
+    if (requestedUserId && requestedUserId !== userId) {
+      return NextResponse.json(
+        { error: 'You do not have permission to view these albums' },
+        { status: 403 }
+      )
+    }
+
     logger.info('Fetching family albums for user', userId)
-    
-    const { data: albums, error } = await supabase
+
+    const { data: albums, error } = await supabaseAdmin
       .from('family_albums')
       .select(`
         *,
@@ -143,7 +216,7 @@ export async function GET(request: NextRequest) {
 
     if (error) {
       logger.error('Failed to fetch albums', error)
-      throw new Error(`Failed to fetch albums: ${error.message}`)
+      throw new Error('Failed to fetch albums')
     }
 
     logger.info('Fetched albums', albums?.length || 0)
@@ -156,9 +229,9 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     logger.error('Error fetching family albums', error)
     return NextResponse.json(
-      { 
+      {
         error: error instanceof Error ? error.message : 'Failed to fetch family albums',
-        success: false 
+        success: false
       },
       { status: 500 }
     )
@@ -166,6 +239,6 @@ export async function GET(request: NextRequest) {
 }
 
 function generateShareCode(): string {
-  return Math.random().toString(36).substring(2, 15) + 
+  return Math.random().toString(36).substring(2, 15) +
          Math.random().toString(36).substring(2, 15)
 }

@@ -1,5 +1,7 @@
 import type { Database, Json } from '@/lib/supabase'
 
+export const MAX_PHOTOBOOK_PAGES = 20
+
 export interface PhotobookImage {
   id: string
   name: string
