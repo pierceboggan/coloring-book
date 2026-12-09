@@ -38,6 +38,17 @@ CREATE POLICY "Anyone can upload images" ON storage.objects FOR INSERT WITH CHEC
 CREATE POLICY "Anyone can view images" ON storage.objects FOR SELECT USING (bucket_id = 'images');
 ```
 
+### Prompt remix job ownership
+Prompt remix jobs are scoped to the user who created them. If your project already has a
+`prompt_remix_jobs` table, add the owner column (jobs created before this change have no
+owner and are no longer readable through the API):
+
+```sql
+ALTER TABLE prompt_remix_jobs ADD COLUMN IF NOT EXISTS user_id TEXT;
+CREATE INDEX IF NOT EXISTS prompt_remix_jobs_user_created_idx
+  ON prompt_remix_jobs (user_id, created_at DESC);
+```
+
 ## 2. OpenAI Setup
 
 1. Get your OpenAI API key from [platform.openai.com](https://platform.openai.com)
@@ -57,6 +68,13 @@ OPENAI_API_KEY=your_openai_api_key
 
 # App
 NEXT_PUBLIC_APP_URL=http://localhost:3000
+
+# Optional: users allowed to call /api/evaluate-image-providers outside development
+ADMIN_USER_IDS=
+ADMIN_EMAILS=
+
+# Optional: per-user prompt remix generations per rolling 24 hours (default 50)
+PROMPT_REMIX_DAILY_GENERATION_LIMIT=50
 ```
 
 ## 4. Run the Application

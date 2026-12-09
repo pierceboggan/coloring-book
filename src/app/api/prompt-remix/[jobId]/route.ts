@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getPromptRemixJob } from '@/lib/prompt-remix-jobs'
-import { logger } from '@/lib/logger'
 import * as Sentry from '@sentry/nextjs'
+import { getPromptRemixJobForUser } from '@/lib/prompt-remix-jobs'
+import { getAuthenticatedUser } from '@/lib/api-auth'
+import { createRateLimiter, rateLimitExceededResponse } from '@/lib/rate-limit'
+import { logger } from '@/lib/logger'
+
+// Clients poll every 2 seconds, so allow steady polling while blocking floods.
+const statusRateLimiter = createRateLimiter({ limit: 120, windowMs: 60 * 1000 })
 
 interface PromptRemixJobRouteContext {
   params: {
@@ -9,7 +14,7 @@ interface PromptRemixJobRouteContext {
   }
 }
 
-export async function GET(_request: NextRequest, { params }: PromptRemixJobRouteContext) {
+export async function GET(request: NextRequest, { params }: PromptRemixJobRouteContext) {
   return Sentry.startSpan(
     {
       op: 'http.server',
@@ -19,7 +24,17 @@ export async function GET(_request: NextRequest, { params }: PromptRemixJobRoute
       try {
         span.setAttribute('jobId', params.jobId)
 
-        const job = await getPromptRemixJob(params.jobId)
+        const user = await getAuthenticatedUser(request)
+        if (!user) {
+          return NextResponse.json({ success: false, error: 'Authentication required' }, { status: 401 })
+        }
+
+        const rateLimit = statusRateLimiter.check(user.id)
+        if (!rateLimit.allowed) {
+          return rateLimitExceededResponse(rateLimit.retryAfterSeconds)
+        }
+
+        const job = await getPromptRemixJobForUser(params.jobId, user.id)
 
         if (!job) {
           return NextResponse.json({ success: false, error: 'Job not found' }, { status: 404 })

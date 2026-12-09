@@ -268,6 +268,7 @@ export default function Dashboard() {
         <PromptRemixModal
           isOpen={true}
           onClose={() => setPromptRemixImage(null)}
+          imageId={promptRemixImage.id}
           imageName={promptRemixImage.name}
           imageUrl={promptRemixImage.original_url}
         />

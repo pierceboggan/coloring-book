@@ -34,6 +34,7 @@ export type ColoringCanvasModalProps = {
 export type PromptRemixModalProps = {
   isOpen: boolean
   onClose: () => void
+  imageId: string
   imageName: string
   imageUrl: string
 }

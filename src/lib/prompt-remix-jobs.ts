@@ -11,7 +11,18 @@ import {
 
 const JOB_TABLE = 'prompt_remix_jobs'
 
+export const MAX_PROMPTS_PER_JOB = 10
+export const MAX_PROMPT_LENGTH = 1000
+const DEFAULT_DAILY_GENERATION_LIMIT = 50
+
+/** Per-user cap on paid remix generations per rolling 24 hours (PROMPT_REMIX_DAILY_GENERATION_LIMIT). */
+export function getDailyPromptRemixGenerationLimit(): number {
+  const configured = Number(process.env.PROMPT_REMIX_DAILY_GENERATION_LIMIT)
+  return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_DAILY_GENERATION_LIMIT
+}
+
 interface CreatePromptRemixJobInput {
+  userId: string
   imageId?: string
   imageUrl: string
   prompts: string[]
@@ -45,6 +56,7 @@ async function updateJobFields(jobId: string, fields: Record<string, unknown>) {
 }
 
 export async function createPromptRemixJob({
+  userId,
   imageId,
   imageUrl,
   prompts,
@@ -55,6 +67,7 @@ export async function createPromptRemixJob({
   const { data, error } = await supabaseAdmin
     .from(JOB_TABLE)
     .insert({
+      user_id: userId,
       image_id: imageId ?? null,
       image_url: imageUrl,
       status: 'queued',
@@ -88,6 +101,40 @@ export async function getPromptRemixJob(jobId: string): Promise<PromptRemixJob |
   }
 
   return data as PromptRemixJob
+}
+
+/** Returns the job only when it belongs to the given user, so foreign IDs look like 404s. */
+export async function getPromptRemixJobForUser(jobId: string, userId: string): Promise<PromptRemixJob | null> {
+  const { data, error } = await supabaseAdmin
+    .from(JOB_TABLE)
+    .select('*')
+    .eq('id', jobId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (error) {
+    throw error
+  }
+
+  return (data as PromptRemixJob | null) ?? null
+}
+
+/** Counts prompt generations a user has queued since the given time, for daily spend caps. */
+export async function countRecentPromptRemixGenerations(userId: string, since: Date): Promise<number> {
+  const { data, error } = await supabaseAdmin
+    .from(JOB_TABLE)
+    .select('prompts')
+    .eq('user_id', userId)
+    .gte('created_at', since.toISOString())
+
+  if (error) {
+    throw error
+  }
+
+  return (data ?? []).reduce(
+    (total: number, row: { prompts?: unknown }) => total + (Array.isArray(row.prompts) ? row.prompts.length : 0),
+    0,
+  )
 }
 
 async function persistVariantToImage(

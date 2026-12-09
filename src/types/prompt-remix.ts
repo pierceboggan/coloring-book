@@ -14,6 +14,7 @@ export interface PromptRemixJobResult {
 export interface PromptRemixJob {
   id: string
   status: PromptRemixJobStatus
+  user_id?: string | null
   image_id?: string | null
   image_url: string
   prompts: string[]

@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { fetchImageWithLimits } from './image-source'
 import { logger } from './logger'
 
 export type ImageDetailLevel = 'low' | 'auto' | 'high'
@@ -110,15 +111,7 @@ function resolveProvider(provider?: ImageGenerationProvider): ImageGenerationPro
 }
 
 async function imageUrlToBase64(url: string): Promise<ImageSource> {
-  const response = await fetch(url)
-
-  if (!response.ok) {
-    throw new Error(`Failed to download image: ${response.status} ${response.statusText}`)
-  }
-
-  const arrayBuffer = await response.arrayBuffer()
-  const buffer = Buffer.from(arrayBuffer)
-  const mimeType = response.headers.get('content-type') ?? 'image/jpeg'
+  const { buffer, mimeType } = await fetchImageWithLimits(url)
 
   return {
     base64: buffer.toString('base64'),
