@@ -165,7 +165,6 @@ export function FamilyAlbumCreator({ images, onClose }: FamilyAlbumCreatorProps)
           title: albumTitle.trim(),
           description: albumDescription.trim(),
           imageIds: selectedImages.map(img => img.id),
-          userId: user?.id,
           coverImageId,
           expiresAt: resolvedExpiration,
           commentsEnabled,
@@ -248,7 +247,6 @@ export function FamilyAlbumCreator({ images, onClose }: FamilyAlbumCreatorProps)
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          userId: user.id,
           downloadsEnabled: !createdAlbum.downloadsEnabled,
         }),
       })

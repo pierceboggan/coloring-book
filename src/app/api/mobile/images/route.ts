@@ -1,19 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import { getAuthenticatedUserId } from '@/lib/server-auth'
 import { logger } from '@/lib/logger'
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url)
-  const userId = searchParams.get('userId')
-
-  if (!userId) {
-    return NextResponse.json(
-      { error: 'Missing userId query parameter' },
-      { status: 400 }
-    )
-  }
-
   try {
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+
+    const requestedUserId = request.nextUrl.searchParams.get('userId')
+    if (requestedUserId && requestedUserId !== userId) {
+      return NextResponse.json(
+        { error: 'You do not have permission to access these images' },
+        { status: 403 }
+      )
+    }
+
     const { data, error } = await supabaseAdmin
       .from('images')
       .select('*')
@@ -28,12 +33,7 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     logger.error('Mobile images fetch failed', error)
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Unable to fetch images for mobile client'
-      },
+      { error: 'Unable to fetch images for mobile client' },
       { status: 500 }
     )
   }
