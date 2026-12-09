@@ -76,6 +76,14 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
+      - name: TEMP lint changed files
+        if: always()
+        run: npx eslint src/lib/server-auth.ts src/app/api/download src/app/api/family-albums src/app/api/generate-photobook src/app/api/mobile src/components/PhotobookCreator.tsx src/components/FamilyAlbumCreator.tsx src/lib/photobook/types.ts tests/unit/helpers tests/unit/lib/server-auth.test.ts tests/unit/app/api
+
+      - name: TEMP typecheck
+        if: always()
+        run: npx tsc --noEmit
+
   coverage:
     name: Coverage gate
     runs-on: ubuntu-latest
