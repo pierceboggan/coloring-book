@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 const lookupMock = vi.hoisted(() => vi.fn())
 
@@ -9,6 +11,7 @@ vi.mock('node:dns/promises', () => ({
 
 import {
   assertApprovedImageUrl,
+  createGuardedLookup,
   fetchImageWithLimits,
   ImageSourceError,
   isPrivateOrReservedAddress,
@@ -133,5 +136,101 @@ describe('fetchImageWithLimits', () => {
     await expect(
       fetchImageWithLimits(OBJECT_URL, { fetchImpl: fetchImpl as unknown as typeof fetch, timeoutMs: 10 }),
     ).rejects.toThrow('timed out')
+  })
+})
+
+describe('createGuardedLookup', () => {
+  it('fails the socket lookup when the host resolves to a private address', async () => {
+    const guarded = createGuardedLookup({ resolveHost: async () => ['104.18.1.1', '10.0.0.5'] })
+
+    const error = await new Promise<Error | null>((resolve) => {
+      guarded('storage.example', {}, (err) => resolve(err))
+    })
+
+    expect(error).toBeInstanceOf(ImageSourceError)
+    expect(error?.message).toContain('disallowed network address')
+  })
+
+  it('returns only validated addresses to the socket', async () => {
+    const guarded = createGuardedLookup({ resolveHost: async () => ['104.18.1.1', '2606:4700::1'] })
+
+    const result = await new Promise<unknown>((resolve, reject) => {
+      guarded('storage.example', { all: true }, (err, addresses) => (err ? reject(err) : resolve(addresses)))
+    })
+
+    expect(result).toEqual([
+      { address: '104.18.1.1', family: 4 },
+      { address: '2606:4700::1', family: 6 },
+    ])
+  })
+})
+
+describe('fetchImageWithLimits pinned transport', () => {
+  let server: Server
+  let port: number
+  let hits: number
+
+  beforeEach(async () => {
+    hits = 0
+    server = createServer((req, res) => {
+      hits += 1
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data' })
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': 'image/png' })
+      res.end(Buffer.from([1, 2, 3]))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    port = (server.address() as AddressInfo).port
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', STORAGE_URL)
+    vi.stubEnv('NODE_ENV', 'production')
+  })
+
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    lookupMock.mockReset()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  })
+
+  it('blocks DNS rebinding between validation and download', async () => {
+    lookupMock
+      .mockResolvedValueOnce([{ address: '104.18.1.1', family: 4 }])
+      .mockResolvedValueOnce([{ address: '127.0.0.1', family: 4 }])
+
+    await expect(assertApprovedImageUrl(OBJECT_URL)).resolves.toBeInstanceOf(URL)
+    await expect(fetchImageWithLimits(OBJECT_URL)).rejects.toThrow('disallowed network address')
+    expect(lookupMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('never connects to a host that resolves to loopback', async () => {
+    lookupMock.mockResolvedValue([{ address: '127.0.0.1', family: 4 }])
+
+    await expect(fetchImageWithLimits(`http://images.attacker.test:${port}/a.png`)).rejects.toBeInstanceOf(ImageSourceError)
+    expect(hits).toBe(0)
+  })
+
+  it('never connects to private IP literals', async () => {
+    await expect(fetchImageWithLimits(`http://127.0.0.1:${port}/a.png`)).rejects.toThrow('disallowed network address')
+    expect(hits).toBe(0)
+  })
+
+  it('downloads from a local Supabase instance outside production', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', `http://127.0.0.1:${port}`)
+    vi.stubEnv('NODE_ENV', 'development')
+
+    const result = await fetchImageWithLimits(`http://127.0.0.1:${port}/storage/v1/object/public/images/a.png`)
+
+    expect(result.mimeType).toBe('image/png')
+    expect(result.buffer).toEqual(Buffer.from([1, 2, 3]))
+  })
+
+  it('does not follow redirects', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', `http://127.0.0.1:${port}`)
+    vi.stubEnv('NODE_ENV', 'development')
+
+    await expect(fetchImageWithLimits(`http://127.0.0.1:${port}/redirect`)).rejects.toThrow('302')
+    expect(hits).toBe(1)
   })
 })

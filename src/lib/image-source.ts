@@ -1,5 +1,8 @@
 import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
+import http from 'node:http'
+import https from 'node:https'
+import { isIP, type LookupFunction } from 'node:net'
+import { Readable } from 'node:stream'
 
 export const DEFAULT_IMAGE_FETCH_TIMEOUT_MS = 15_000
 export const DEFAULT_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -164,22 +167,145 @@ export async function assertApprovedImageUrl(
   return url
 }
 
-export interface FetchImageOptions {
-  timeoutMs?: number
-  maxBytes?: number
-  fetchImpl?: typeof fetch
+/**
+ * Builds a socket `lookup` that resolves the host and rejects private or reserved
+ * addresses before the connection is opened. Because the socket connects to exactly
+ * the address this lookup returns, a DNS change after an earlier validation step
+ * (DNS rebinding) cannot steer the download to an internal address.
+ */
+export function createGuardedLookup(
+  { allowPrivate = false, resolveHost = defaultResolver }: { allowPrivate?: boolean; resolveHost?: HostResolver } = {},
+): LookupFunction {
+  return (hostname, options, callback) => {
+    resolveHost(hostname)
+      .then((addresses) => {
+        if (addresses.length === 0) {
+          throw new ImageSourceError('Image host could not be resolved.')
+        }
+        if (!allowPrivate && addresses.some(isPrivateOrReservedAddress)) {
+          throw new ImageSourceError('Image URL resolves to a disallowed network address.')
+        }
+
+        const rawFamily: unknown = options.family
+        const requestedFamily = rawFamily === 'IPv4' ? 4 : rawFamily === 'IPv6' ? 6 : typeof rawFamily === 'number' ? rawFamily : 0
+        const entries = addresses
+          .map(address => ({ address, family: isIP(address) }))
+          .filter(entry => !requestedFamily || entry.family === requestedFamily)
+
+        if (entries.length === 0) {
+          throw new ImageSourceError('Image host could not be resolved.')
+        }
+
+        if (options.all) {
+          callback(null, entries)
+        } else {
+          callback(null, entries[0].address, entries[0].family)
+        }
+      })
+      .catch((error: unknown) => {
+        const failure = error instanceof ImageSourceError
+          ? error
+          : new ImageSourceError('Image host could not be resolved.')
+        callback(failure as NodeJS.ErrnoException, '', 0)
+      })
+  }
+}
+
+function allowsPrivateAddressFor(url: URL): boolean {
+  if (process.env.NODE_ENV === 'production') {
+    return false
+  }
+  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!configured) {
+    return false
+  }
+  try {
+    const storageOrigin = new URL(configured)
+    return isLocalHostname(storageOrigin.hostname) && url.host === storageOrigin.host
+  } catch {
+    return false
+  }
 }
 
 /**
- * Downloads an image with a timeout, a response-size cap, and redirects disabled so
- * a validated URL cannot bounce the server to another host.
+ * A minimal `fetch` built on node:http(s) whose sockets use the guarded lookup, so the
+ * address that is validated is the address that is connected to. Redirects are never
+ * followed; 3xx responses surface as non-OK responses.
+ */
+function createPinnedFetch(resolveHost: HostResolver): typeof fetch {
+  return ((input: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+    let url: URL
+    try {
+      url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    } catch {
+      reject(new ImageSourceError('Image URL is invalid.'))
+      return
+    }
+
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+      reject(new ImageSourceError('Image URL must use HTTP(S).'))
+      return
+    }
+
+    const allowPrivate = allowsPrivateAddressFor(url)
+    const hostname = url.hostname.replace(/^\[|\]$/g, '')
+    // Sockets skip `lookup` for IP literals, so check those directly.
+    if (isIP(hostname) && !allowPrivate && isPrivateOrReservedAddress(hostname)) {
+      reject(new ImageSourceError('Image URL resolves to a disallowed network address.'))
+      return
+    }
+
+    const requestOptions: http.RequestOptions = {
+      method: 'GET',
+      agent: false,
+      lookup: createGuardedLookup({ allowPrivate, resolveHost }),
+      signal: init?.signal ?? undefined,
+    }
+    const onResponse = (incoming: http.IncomingMessage) => {
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(incoming.headers)) {
+        if (Array.isArray(value)) {
+          value.forEach(entry => headers.append(name, entry))
+        } else if (value !== undefined) {
+          headers.set(name, value)
+        }
+      }
+      const status = incoming.statusCode ?? 502
+      const body = status === 204 || status === 304
+        ? null
+        : Readable.toWeb(incoming) as unknown as ReadableStream<Uint8Array>
+      resolve(new Response(body, { status, statusText: incoming.statusMessage, headers }))
+    }
+
+    const request = url.protocol === 'https:'
+      ? https.request(url, requestOptions, onResponse)
+      : http.request(url, requestOptions, onResponse)
+
+    request.on('error', reject)
+    request.end()
+  })) as typeof fetch
+}
+
+export interface FetchImageOptions {
+  timeoutMs?: number
+  maxBytes?: number
+  /** Overrides the pinned, SSRF-guarded transport. Intended for tests only. */
+  fetchImpl?: typeof fetch
+  resolveHost?: HostResolver
+}
+
+/**
+ * Downloads an image with a timeout, a response-size cap, and redirects disabled.
+ * By default the connection is pinned to addresses checked by the guarded lookup,
+ * so private, loopback, link-local, and metadata addresses are never contacted.
  */
 export async function fetchImageWithLimits(
   url: string,
   {
     timeoutMs = DEFAULT_IMAGE_FETCH_TIMEOUT_MS,
     maxBytes = DEFAULT_IMAGE_MAX_BYTES,
-    fetchImpl = fetch,
+    resolveHost = defaultResolver,
+    fetchImpl = createPinnedFetch(resolveHost),
   }: FetchImageOptions = {},
 ): Promise<{ buffer: Buffer; mimeType: string }> {
   const controller = new AbortController()
