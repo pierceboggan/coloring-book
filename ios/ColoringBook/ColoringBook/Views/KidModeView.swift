@@ -56,6 +56,7 @@ struct KidModeView: View {
                             .foregroundColor(Color(hex: "594144").opacity(0.25))
                             .padding(10)
                     }
+                    .accessibilityLabel("Unlock Kid Mode")
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
