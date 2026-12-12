@@ -48,7 +48,9 @@ test.describe('Image uploader accessibility', () => {
     await page
       .locator('input[type="file"]')
       .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') })
-    await expect(page.getByRole('alert')).toHaveText('notes.txt is not an image file')
+    await expect(page.getByTestId('image-uploader').getByRole('alert')).toHaveText(
+      'notes.txt is not an image file'
+    )
   })
 
   test('announces upload failures via an alert', async ({ page }) => {
@@ -59,7 +61,7 @@ test.describe('Image uploader accessibility', () => {
     await page
       .locator('input[type="file"]')
       .setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('image') })
-    await expect(page.getByRole('alert')).toHaveText(
+    await expect(page.getByTestId('image-uploader').getByRole('alert')).toHaveText(
       "We couldn't upload photo.png. Please try again."
     )
   })
