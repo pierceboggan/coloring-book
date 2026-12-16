@@ -91,7 +91,7 @@ export default function Home() {
                 </span>
                 <button
                   onClick={() => router.push('/dashboard')}
-                  className="w-full sm:w-auto rounded-full border-4 border-[#A0E7E5] bg-[#55C6C0] px-6 py-2 font-semibold text-white shadow-[6px_6px_0_0_#1DB9B3] transition-transform hover:translate-y-[-2px]"
+                  className="w-full sm:w-auto rounded-full border-4 border-[#A0E7E5] bg-[#55C6C0] px-6 py-2 font-semibold text-[#3A2E39] shadow-[6px_6px_0_0_#1DB9B3] transition-transform hover:translate-y-[-2px]"
                 >
                   Dashboard
                 </button>
@@ -106,7 +106,7 @@ export default function Home() {
                 </button>
                 <button
                   onClick={() => setShowUploader(true)}
-                  className="w-full sm:w-auto rounded-full border-4 border-[#A0E7E5] bg-[#55C6C0] px-6 py-2 font-semibold text-white shadow-[6px_6px_0_0_#1DB9B3] transition-transform hover:translate-y-[-2px]"
+                  className="w-full sm:w-auto rounded-full border-4 border-[#A0E7E5] bg-[#55C6C0] px-6 py-2 font-semibold text-[#3A2E39] shadow-[6px_6px_0_0_#1DB9B3] transition-transform hover:translate-y-[-2px]"
                 >
                   Get Started
                 </button>
