@@ -109,7 +109,7 @@ struct ARGalleryView: View {
         VStack(spacing: 12) {
             Text("How to use AR Gallery")
                 .font(.headline)
-                .foregroundColor(.white)
+                .foregroundColor(Color(hex: "3A2E39"))
             
             VStack(alignment: .leading, spacing: 8) {
                 instructionRow(icon: "hand.tap", text: "Tap on a surface to place your artwork")
@@ -147,12 +147,12 @@ struct ARGalleryView: View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .font(.title3)
-                .foregroundColor(.white)
+                .foregroundColor(Color(hex: "3A2E39"))
                 .frame(width: 30)
             
             Text(text)
                 .font(.subheadline)
-                .foregroundColor(.white)
+                .foregroundColor(Color(hex: "3A2E39"))
             
             Spacer()
         }
