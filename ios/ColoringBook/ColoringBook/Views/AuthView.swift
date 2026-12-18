@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct AuthView: View {
     @Environment(\.dismiss) private var dismiss
@@ -158,7 +159,9 @@ struct AuthView: View {
             appState.isAuthenticated = true
             dismiss()
         } catch {
-            errorMessage = error.localizedDescription
+            let message = error.localizedDescription
+            errorMessage = message
+            UIAccessibility.post(notification: .announcement, argument: message)
         }
 
         isLoading = false
