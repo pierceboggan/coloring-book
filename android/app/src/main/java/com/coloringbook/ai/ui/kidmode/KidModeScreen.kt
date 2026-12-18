@@ -138,8 +138,7 @@ fun KidModeScreen(
             onClick = { viewModel.requestUnlock() },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(8.dp)
-                .size(32.dp),
+                .size(48.dp),
         ) {
             Icon(
                 Icons.Filled.Lock,
