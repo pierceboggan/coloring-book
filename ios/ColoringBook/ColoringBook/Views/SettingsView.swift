@@ -41,7 +41,17 @@ struct SettingsView: View {
 
                     // Kid Mode section
                     Section {
-                        Toggle("Kid Mode", isOn: $appState.isKidModeActive)
+                        Toggle(
+                            "Kid Mode",
+                            isOn: Binding(
+                                get: { appState.isKidModeActive },
+                                set: { isEnabled in
+                                    if isEnabled {
+                                        appState.enableKidMode()
+                                    }
+                                }
+                            )
+                        )
                             .tint(Color(hex: "FF6F91"))
 
                         if appState.isKidModeActive {
@@ -188,8 +198,8 @@ struct KidModeSettingsView: View {
         errorMessage = nil
         showSuccess = false
 
-        guard newCode.count >= 4 else {
-            errorMessage = "Code must be at least 4 characters"
+        guard AppState.isValidParentCode(newCode) else {
+            errorMessage = "Code must be at least 4 digits"
             return
         }
         guard newCode == confirmCode else {

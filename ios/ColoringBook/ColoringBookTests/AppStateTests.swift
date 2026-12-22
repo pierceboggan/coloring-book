@@ -12,8 +12,17 @@ import XCTest
 @MainActor
 final class AppStateTests: XCTestCase {
 
-    private func makeAppState() -> AppState {
-        AppState(enableServiceObservers: false, enableNetworkMonitoring: false)
+    private func makeAppState(
+        kidModeStateStore: KidModeStateStore = InMemoryKidModeStateStore(),
+        userDefaults: UserDefaults? = nil
+    ) -> AppState {
+        let defaults = userDefaults ?? UserDefaults(suiteName: "AppStateTests.\(UUID().uuidString)")!
+        return AppState(
+            enableServiceObservers: false,
+            enableNetworkMonitoring: false,
+            kidModeStateStore: kidModeStateStore,
+            userDefaults: defaults
+        )
     }
 
     // MARK: - Initial state
@@ -87,6 +96,41 @@ final class AppStateTests: XCTestCase {
         XCTAssertTrue(state.isKidModeActive)
     }
 
+    func testKidModePersistsAcrossAppStateInitializationAndRejectsMalformedCodes() {
+        let suiteName = "AppStateTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = InMemoryKidModeStateStore()
+        let firstLaunch = makeAppState(kidModeStateStore: store, userDefaults: defaults)
+        firstLaunch.enableKidMode()
+
+        let relaunchedState = makeAppState(kidModeStateStore: store, userDefaults: defaults)
+        XCTAssertTrue(relaunchedState.isKidModeActive, "Kid Mode must be restored on app launch")
+        XCTAssertFalse(relaunchedState.isAuthResolved)
+
+        defaults.set("12x4", forKey: "kidmode_parent_code")
+        XCTAssertFalse(relaunchedState.disableKidMode(withCode: "12x4"), "A malformed stored code must not authenticate")
+
+        defaults.set("8675", forKey: "kidmode_parent_code")
+        for malformedCode in ["", "123", "12x4", "12 34", "１２３４"] {
+            XCTAssertFalse(relaunchedState.disableKidMode(withCode: malformedCode))
+        }
+        XCTAssertTrue(relaunchedState.isKidModeActive, "Invalid codes must leave Kid Mode active")
+
+        XCTAssertTrue(relaunchedState.disableKidMode(withCode: "8675"))
+        XCTAssertFalse(store.isEnabled, "Successful parent unlock must clear the persisted lock")
+    }
+
+    func testKidModeFailsClosedWhenSecureStateCannotBeRead() {
+        let state = makeAppState(kidModeStateStore: FailingKidModeStateStore())
+
+        XCTAssertTrue(state.isKidModeActive)
+        XCTAssertNotNil(state.kidModePersistenceError)
+        XCTAssertFalse(state.disableKidMode(withCode: "1234"))
+        XCTAssertTrue(state.isKidModeActive)
+    }
+
     func testCustomParentCodePersistsAndUnlocks() {
         let suiteName = "AppStateTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
@@ -94,15 +138,33 @@ final class AppStateTests: XCTestCase {
             defaults.removePersistentDomain(forName: suiteName)
         }
         defaults.set("8675", forKey: "kidmode_parent_code")
-        // The production AppState uses .standard; round-trip via standard for the test.
-        UserDefaults.standard.set("8675", forKey: "kidmode_parent_code")
-        defer { UserDefaults.standard.removeObject(forKey: "kidmode_parent_code") }
-
-        let state = makeAppState()
+        let state = makeAppState(userDefaults: defaults)
         state.enableKidMode()
 
         XCTAssertFalse(state.disableKidMode(withCode: "1234"), "Default code should no longer unlock")
         XCTAssertTrue(state.disableKidMode(withCode: "8675"))
         XCTAssertFalse(state.isKidModeActive)
+    }
+}
+
+private final class InMemoryKidModeStateStore: KidModeStateStore {
+    private(set) var isEnabled = false
+
+    func load() throws -> Bool {
+        isEnabled
+    }
+
+    func save(_ enabled: Bool) throws {
+        isEnabled = enabled
+    }
+}
+
+private struct FailingKidModeStateStore: KidModeStateStore {
+    func load() throws -> Bool {
+        throw NSError(domain: "AppStateTests", code: 1)
+    }
+
+    func save(_ enabled: Bool) throws {
+        throw NSError(domain: "AppStateTests", code: 1)
     }
 }
