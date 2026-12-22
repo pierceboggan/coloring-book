@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -31,10 +30,16 @@ class KidModeViewModel @Inject constructor(
     companion object {
         private val KEY_ENABLED = booleanPreferencesKey("kid_mode_enabled")
         private val KEY_PIN = stringPreferencesKey("kid_mode_pin")
+        private const val DEFAULT_PIN = "1234"
     }
 
     private val _isKidModeActive = MutableStateFlow(false)
     val isKidModeActive: StateFlow<Boolean> = _isKidModeActive.asStateFlow()
+
+    private val _isKidModeStateLoaded = MutableStateFlow(false)
+    val isKidModeStateLoaded: StateFlow<Boolean> = _isKidModeStateLoaded.asStateFlow()
+
+    private val _parentPin = MutableStateFlow(DEFAULT_PIN)
 
     private val _images = MutableStateFlow<List<ColoringImage>>(emptyList())
     val images: StateFlow<List<ColoringImage>> = _images.asStateFlow()
@@ -47,17 +52,18 @@ class KidModeViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            _isKidModeActive.value = context.kidModeDataStore.data
-                .map { it[KEY_ENABLED] ?: false }
-                .first()
+            val preferences = context.kidModeDataStore.data.first()
+            _isKidModeActive.value = preferences[KEY_ENABLED] ?: false
+            _parentPin.value = preferences[KEY_PIN] ?: DEFAULT_PIN
+            _isKidModeStateLoaded.value = true
             if (_isKidModeActive.value) loadCompletedImages()
         }
     }
 
     fun enableKidMode() {
+        _isKidModeActive.value = true
         viewModelScope.launch {
             context.kidModeDataStore.edit { it[KEY_ENABLED] = true }
-            _isKidModeActive.value = true
             loadCompletedImages()
         }
     }
@@ -71,25 +77,31 @@ class KidModeViewModel @Inject constructor(
     }
 
     fun tryUnlock(pin: String): Boolean {
-        return viewModelScope.let {
-            val storedPin = "1234" // Default PIN
-            if (pin == storedPin) {
-                viewModelScope.launch {
-                    context.kidModeDataStore.edit { it[KEY_ENABLED] = false }
-                    _isKidModeActive.value = false
-                    _showUnlockDialog.value = false
-                }
-                true
-            } else {
-                false
-            }
+        if (!_isKidModeStateLoaded.value ||
+            !_isKidModeActive.value ||
+            !KidModeAccessPolicy.isValidPin(pin, _parentPin.value)
+        ) {
+            return false
         }
+
+        viewModelScope.launch {
+            context.kidModeDataStore.edit { it[KEY_ENABLED] = false }
+            _isKidModeActive.value = false
+            _showUnlockDialog.value = false
+        }
+        return true
     }
 
-    fun setPin(newPin: String) {
+    fun setPin(newPin: String): Boolean {
+        if (!KidModeAccessPolicy.isWellFormedPin(newPin)) {
+            return false
+        }
+
         viewModelScope.launch {
             context.kidModeDataStore.edit { it[KEY_PIN] = newPin }
+            _parentPin.value = newPin
         }
+        return true
     }
 
     fun nextImage() {
