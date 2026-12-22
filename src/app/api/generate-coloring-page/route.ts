@@ -127,7 +127,11 @@ export async function POST(request: NextRequest) {
         }
 
         logger.info('About to call generateColoringPage', { url: effectiveImageUrl, age: clampedAge })
-        const coloringPageUrl = await generateColoringPage(effectiveImageUrl, { age: clampedAge, provider })
+        const coloringPageUrl = await generateColoringPage(effectiveImageUrl, {
+          age: clampedAge,
+          provider,
+          userId: user.id,
+        })
         logger.info('generateColoringPage completed', { resultPreview: coloringPageUrl.substring(0, 50) + '...' })
 
         if (!coloringPageUrl) {

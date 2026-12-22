@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
         logger.info(`Processing image: ${image.name} (${image.id})`)
         
         // Generate coloring page
-        const coloringPageUrl = await generateColoringPage(image.original_url)
+        const coloringPageUrl = await generateColoringPage(image.original_url, { userId: image.user_id })
         
         // Update database with result
         const { error: updateError } = await supabase

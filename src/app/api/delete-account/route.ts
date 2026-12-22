@@ -2,24 +2,61 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 
-function extractStoragePath(url: string | null): string | null {
+function getSupabaseStorageOrigin(): string {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!supabaseUrl) {
+    throw new Error('Supabase storage URL is not configured')
+  }
+
+  return new URL(supabaseUrl).origin
+}
+
+function extractStoragePath(
+  url: string | null,
+  userId: string,
+  storageOrigin: string
+): string | null {
   if (!url) {
     return null
   }
 
   try {
     const parsedUrl = new URL(url)
-    const pathSegments = parsedUrl.pathname.split('/').filter(Boolean)
-
-    const publicIndex = pathSegments.findIndex((segment) => segment === 'public')
-    if (publicIndex === -1 || publicIndex === pathSegments.length - 1) {
+    if (parsedUrl.username || parsedUrl.password) {
       return null
     }
 
-    const objectPath = pathSegments.slice(publicIndex + 2).join('/')
-    return objectPath || null
-  } catch (error) {
-    logger.error('Failed to parse storage path from URL', { url, error })
+    const encodedSegments = parsedUrl.pathname.split('/').filter(Boolean)
+    const pathSegments = encodedSegments.map((segment) => decodeURIComponent(segment))
+    const objectIndex = pathSegments.indexOf('object')
+    if (objectIndex < 0) {
+      return null
+    }
+    const objectType = pathSegments[objectIndex + 1]
+    const bucket = pathSegments[objectIndex + 2]
+    const objectSegments = pathSegments.slice(objectIndex + 3)
+
+    if (
+      parsedUrl.origin !== storageOrigin ||
+      pathSegments.slice(0, objectIndex).join('/') !== 'storage/v1' ||
+      !['public', 'sign', 'authenticated'].includes(objectType) ||
+      bucket !== 'images' ||
+      objectSegments.length < 3 ||
+      objectSegments[0] !== 'users' ||
+      objectSegments[1] !== userId ||
+      objectSegments.some((segment) =>
+        !segment ||
+        segment === '.' ||
+        segment === '..' ||
+        segment.includes('/') ||
+        segment.includes('\\')
+      )
+    ) {
+      return null
+    }
+
+    return objectSegments.join('/')
+  } catch {
     return null
   }
 }
@@ -51,6 +88,7 @@ export async function DELETE(request: NextRequest) {
     const userId = user.id
 
     logger.info('Deleting account for user', { userId, email: user.email })
+    const storageOrigin = getSupabaseStorageOrigin()
 
     const { data: userImages, error: fetchImagesError } = await supabaseAdmin
       .from('images')
@@ -65,7 +103,10 @@ export async function DELETE(request: NextRequest) {
     const storagePaths = Array.from(
       new Set(
         (userImages ?? [])
-          .flatMap((image) => [extractStoragePath(image.original_url), extractStoragePath(image.coloring_page_url)])
+          .flatMap((image) => [
+            extractStoragePath(image.original_url, userId, storageOrigin),
+            extractStoragePath(image.coloring_page_url, userId, storageOrigin),
+          ])
           .filter((path): path is string => Boolean(path))
       )
     )
