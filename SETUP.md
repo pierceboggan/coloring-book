@@ -38,6 +38,10 @@ CREATE POLICY "Anyone can upload images" ON storage.objects FOR INSERT WITH CHEC
 CREATE POLICY "Anyone can view images" ON storage.objects FOR SELECT USING (bucket_id = 'images');
 ```
 
+Apply the SQL migration in `supabase/migrations/20261222213700_prompt_remix_usage_limits.sql`
+in the Supabase SQL editor before deploying prompt remix generation. It creates the atomic
+hourly usage budget used to enforce a 20-prompt per-user limit and a 200-prompt global limit.
+
 ## 2. OpenAI Setup
 
 1. Get your OpenAI API key from [platform.openai.com](https://platform.openai.com)
