@@ -12,10 +12,14 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if !appState.isAuthResolved {
+            if appState.isKidModeActive {
+                if appState.isAuthResolved {
+                    KidModeView()
+                } else {
+                    AppLaunchLoadingView()
+                }
+            } else if !appState.isAuthResolved {
                 AppLaunchLoadingView()
-            } else if appState.isKidModeActive {
-                KidModeView()
             } else if appState.isAuthenticated {
                 MainTabView()
             } else {
@@ -25,6 +29,23 @@ struct ContentView: View {
         .animation(.easeInOut, value: appState.isAuthResolved)
         .animation(.easeInOut, value: appState.isKidModeActive)
         .animation(.easeInOut, value: appState.isAuthenticated)
+        .alert(
+            "Kid Mode Security Error",
+            isPresented: Binding(
+                get: { appState.kidModePersistenceError != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        appState.clearKidModePersistenceError()
+                    }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                appState.clearKidModePersistenceError()
+            }
+        } message: {
+            Text(appState.kidModePersistenceError ?? "The app will remain locked.")
+        }
     }
 }
 
