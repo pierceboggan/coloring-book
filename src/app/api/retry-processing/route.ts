@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateColoringPage } from '@/lib/openai'
+import { generateColoringPageDetailed } from '@/lib/openai'
 import { supabase } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 
@@ -51,13 +51,15 @@ export async function POST(request: NextRequest) {
         logger.info(`Processing image: ${image.name} (${image.id})`)
         
         // Generate coloring page
-        const coloringPageUrl = await generateColoringPage(image.original_url)
+        const generatedPage = await generateColoringPageDetailed(image.original_url, {
+          ownerId: image.user_id,
+        })
         
         // Update database with result
         const { error: updateError } = await supabase
           .from('images')
           .update({
-            coloring_page_url: coloringPageUrl,
+            coloring_page_url: generatedPage.storagePath,
             status: 'completed',
             updated_at: new Date().toISOString()
           })

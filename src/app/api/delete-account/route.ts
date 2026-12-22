@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 
 function extractStoragePath(url: string | null): string | null {
-  if (!url) {
+  if (!url || url.startsWith('coloring-pages/')) {
     return null
   }
 
@@ -62,19 +62,34 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Unable to fetch user assets' }, { status: 500 })
     }
 
-    const storagePaths = Array.from(
+    const imageStoragePaths = Array.from(
       new Set(
         (userImages ?? [])
           .flatMap((image) => [extractStoragePath(image.original_url), extractStoragePath(image.coloring_page_url)])
           .filter((path): path is string => Boolean(path))
       )
     )
+    const coloringPagePaths = Array.from(
+      new Set(
+        (userImages ?? [])
+          .map((image) => image.coloring_page_url)
+          .filter((path): path is string => Boolean(path?.startsWith('coloring-pages/')))
+      )
+    )
 
-    if (storagePaths.length > 0) {
-      const { error: storageRemoveError } = await supabaseAdmin.storage.from('images').remove(storagePaths)
+    if (imageStoragePaths.length > 0) {
+      const { error: storageRemoveError } = await supabaseAdmin.storage.from('images').remove(imageStoragePaths)
       if (storageRemoveError) {
         logger.error('Failed to remove storage assets during account deletion', { error: storageRemoveError, userId })
         return NextResponse.json({ error: 'Unable to remove stored images' }, { status: 500 })
+      }
+    }
+
+    if (coloringPagePaths.length > 0) {
+      const { error: storageRemoveError } = await supabaseAdmin.storage.from('coloring-pages').remove(coloringPagePaths)
+      if (storageRemoveError) {
+        logger.error('Failed to remove generated pages during account deletion', { error: storageRemoveError, userId })
+        return NextResponse.json({ error: 'Unable to remove generated pages' }, { status: 500 })
       }
     }
 

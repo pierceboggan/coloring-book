@@ -171,7 +171,37 @@ export async function GET(request: NextRequest) {
         )
       }
 
-      return NextResponse.json({ session })
+      const { data: image, error: imageError } = await supabaseAdmin
+        .from('images')
+        .select('id, name, coloring_page_url')
+        .eq('id', session.image_id)
+        .single()
+
+      if (imageError || !image?.coloring_page_url) {
+        logger.error('Failed to load collaborative image', { error: imageError, sessionId: session.id })
+        return NextResponse.json({ error: 'Session image is unavailable' }, { status: 404 })
+      }
+
+      let coloringPageUrl = image.coloring_page_url
+      if (coloringPageUrl.startsWith('coloring-pages/')) {
+        const { data: signedUrl, error: signedUrlError } = await supabaseAdmin.storage
+          .from('coloring-pages')
+          .createSignedUrl(coloringPageUrl, 60 * 60)
+
+        if (signedUrlError || !signedUrl?.signedUrl) {
+          logger.error('Failed to sign collaborative coloring page', {
+            error: signedUrlError,
+            imageId: image.id,
+          })
+          return NextResponse.json({ error: 'Session image is unavailable' }, { status: 500 })
+        }
+        coloringPageUrl = signedUrl.signedUrl
+      }
+
+      return NextResponse.json({
+        session,
+        image: { ...image, coloring_page_url: coloringPageUrl },
+      })
     }
 
     if (!userId) {

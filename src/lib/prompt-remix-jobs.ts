@@ -160,11 +160,12 @@ export async function processPromptRemixJob(jobId: string): Promise<PromptRemixJ
   }
 
   let variantAccumulator: { urls: string[]; prompts: string[] } | null = null
+  let imageOwnerId: string | undefined
 
   if (job.image_id) {
     const { data: imageRecord, error: fetchError } = await supabaseAdmin
       .from('images')
-      .select('variant_urls, variant_prompts')
+      .select('user_id, variant_urls, variant_prompts')
       .eq('id', job.image_id)
       .maybeSingle()
 
@@ -175,6 +176,7 @@ export async function processPromptRemixJob(jobId: string): Promise<PromptRemixJ
       })
       Sentry.captureException(fetchError)
     } else if (imageRecord) {
+      imageOwnerId = imageRecord.user_id
       variantAccumulator = {
         urls: Array.isArray(imageRecord.variant_urls) ? [...imageRecord.variant_urls] : [],
         prompts: Array.isArray(imageRecord.variant_prompts) ? [...imageRecord.variant_prompts] : [],
@@ -212,6 +214,7 @@ export async function processPromptRemixJob(jobId: string): Promise<PromptRemixJ
       const provider = job.provider && typeof job.provider === 'string' ? (job.provider as ImageGenerationProvider) : undefined
       const coloringPageUrl = await generateColoringPageWithCustomPrompt(job.image_url, combinedPrompt, {
         provider,
+        ownerId: imageOwnerId,
       })
 
       results[index] = {
