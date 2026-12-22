@@ -38,6 +38,10 @@ CREATE POLICY "Anyone can upload images" ON storage.objects FOR INSERT WITH CHEC
 CREATE POLICY "Anyone can view images" ON storage.objects FOR SELECT USING (bucket_id = 'images');
 ```
 
+Apply the SQL migrations in `supabase/migrations` to install the database
+objects required by authenticated API routes, including provider-evaluation
+limits (3 requests per minute and 20 requests per rolling 24 hours per user).
+
 ## 2. OpenAI Setup
 
 1. Get your OpenAI API key from [platform.openai.com](https://platform.openai.com)
