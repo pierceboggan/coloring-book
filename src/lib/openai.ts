@@ -109,8 +109,46 @@ function resolveProvider(provider?: ImageGenerationProvider): ImageGenerationPro
   return 'openai'
 }
 
+const ALLOWED_IMAGE_PATH_PREFIX = '/storage/v1/object/public/images/'
+
+// Source images must be public objects in this project's Supabase `images` bucket.
+// The fetch URL is rebuilt from the trusted Supabase origin so request targets
+// cannot be steered by user input (CodeQL js/request-forgery).
+function resolveTrustedImageUrl(rawUrl: string): string {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!supabaseUrl) {
+    throw new Error('Supabase URL is not configured')
+  }
+
+  const trustedOrigin = new URL(supabaseUrl).origin
+
+  let candidate: URL
+  try {
+    candidate = new URL(rawUrl)
+  } catch {
+    throw new Error('Invalid image URL')
+  }
+
+  const { pathname } = candidate
+  if (
+    candidate.origin !== trustedOrigin ||
+    candidate.username ||
+    candidate.password ||
+    !pathname.startsWith(ALLOWED_IMAGE_PATH_PREFIX) ||
+    pathname.length === ALLOWED_IMAGE_PATH_PREFIX.length ||
+    /%2f|%5c|\\/i.test(pathname)
+  ) {
+    throw new Error('Image URL is not an allowed storage location')
+  }
+
+  const trustedUrl = new URL(trustedOrigin)
+  trustedUrl.pathname = pathname
+  trustedUrl.search = candidate.search
+  return trustedUrl.toString()
+}
+
 async function imageUrlToBase64(url: string): Promise<ImageSource> {
-  const response = await fetch(url)
+  const response = await fetch(resolveTrustedImageUrl(url), { redirect: 'error' })
 
   if (!response.ok) {
     throw new Error(`Failed to download image: ${response.status} ${response.statusText}`)
