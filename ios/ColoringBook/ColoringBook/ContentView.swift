@@ -25,6 +25,23 @@ struct ContentView: View {
         .animation(.easeInOut, value: appState.isAuthResolved)
         .animation(.easeInOut, value: appState.isKidModeActive)
         .animation(.easeInOut, value: appState.isAuthenticated)
+        .alert(
+            "Parent PIN",
+            isPresented: Binding(
+                get: { appState.parentPINError != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        appState.clearParentPINError()
+                    }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                appState.clearParentPINError()
+            }
+        } message: {
+            Text(appState.parentPINError ?? "")
+        }
     }
 }
 
