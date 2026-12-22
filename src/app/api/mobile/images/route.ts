@@ -3,21 +3,42 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 
 export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url)
-  const userId = searchParams.get('userId')
+  const authHeader = request.headers.get('authorization')
 
-  if (!userId) {
+  if (!authHeader?.startsWith('Bearer ')) {
     return NextResponse.json(
-      { error: 'Missing userId query parameter' },
-      { status: 400 }
+      { error: 'Missing or invalid authorization header' },
+      { status: 401 }
+    )
+  }
+
+  const accessToken = authHeader.slice('Bearer '.length).trim()
+
+  if (!accessToken) {
+    return NextResponse.json(
+      { error: 'Access token is required' },
+      { status: 401 }
     )
   }
 
   try {
+    const {
+      data: { user },
+      error: userError,
+    } = await supabaseAdmin.auth.getUser(accessToken)
+
+    if (userError || !user) {
+      logger.error('Failed to verify mobile image listing session', { error: userError })
+      return NextResponse.json(
+        { error: 'Unable to verify user session' },
+        { status: 401 }
+      )
+    }
+
     const { data, error } = await supabaseAdmin
       .from('images')
       .select('*')
-      .eq('user_id', userId)
+      .eq('user_id', user.id)
       .order('updated_at', { ascending: false })
 
     if (error) {
