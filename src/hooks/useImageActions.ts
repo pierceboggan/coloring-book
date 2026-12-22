@@ -6,7 +6,6 @@ import type { UserImage } from '@/components/Dashboard/types'
 import { logger } from '@/lib/logger'
 
 interface UseImageActionsArgs {
-  userId: string | null
   setImages: React.Dispatch<React.SetStateAction<UserImage[]>>
   refetch: () => Promise<void>
 }
@@ -27,7 +26,7 @@ interface UseImageActionsResult {
  * Each action updates local state optimistically (or after success) so the UI
  * stays in sync without waiting for the next realtime/poll tick.
  */
-export function useImageActions({ userId, setImages, refetch }: UseImageActionsArgs): UseImageActionsResult {
+export function useImageActions({ setImages, refetch }: UseImageActionsArgs): UseImageActionsResult {
   const [retryingProcessing, setRetryingProcessing] = useState(false)
   const [renamingImageId, setRenamingImageId] = useState<string | null>(null)
 
@@ -86,8 +85,6 @@ export function useImageActions({ userId, setImages, refetch }: UseImageActionsA
     try {
       const response = await fetch('/api/retry-processing', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
       })
 
       if (!response.ok) {
@@ -109,7 +106,7 @@ export function useImageActions({ userId, setImages, refetch }: UseImageActionsA
     } finally {
       setRetryingProcessing(false)
     }
-  }, [userId, refetch])
+  }, [refetch])
 
   const renameImage = useCallback(async (imageId: string, newName: string) => {
     setRenamingImageId(imageId)
