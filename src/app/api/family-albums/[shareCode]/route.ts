@@ -1,16 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { supabase } from '@/lib/supabase'
 import type { Database } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 
 type ImageRow = Database['public']['Tables']['images']['Row']
 type AlbumImageRow = { images: ImageRow }
 import { jsPDF } from 'jspdf'
 
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
 interface RouteParams {
-  params: {
+  params: Promise<{
     shareCode: string
-  }
+  }>
 }
 
 function isExpired(expiresAt: string | null): boolean {
@@ -20,8 +25,30 @@ function isExpired(expiresAt: string | null): boolean {
   return expiresDate.getTime() < Date.now()
 }
 
+async function getAuthenticatedUserId(request: NextRequest): Promise<string | null> {
+  const authenticatedSupabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await authenticatedSupabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', error)
+    return null
+  }
+
+  return user?.id ?? null
+}
+
 export async function GET(request: NextRequest, { params }: RouteParams) {
-  const { shareCode } = params
+  const { shareCode } = await params
   const { searchParams } = new URL(request.url)
   const downloadPdf = searchParams.get('download') === 'true'
 
@@ -191,26 +218,43 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 }
 
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
-  const { shareCode } = params
+  const { shareCode } = await params
 
   try {
-    const body = await request.json()
-    const {
-      userId,
-      downloadsEnabled,
-      expiresAt,
-      commentsEnabled,
-      coverImageId,
-    } = body
+    const userId = await getAuthenticatedUserId(request)
 
     if (!userId) {
       return NextResponse.json(
-        { error: 'userId is required' },
+        { error: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
+    let body: unknown
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Request body must be valid JSON' },
         { status: 400 }
       )
     }
 
-    const { data: album, error } = await supabase
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Request body must be a JSON object' },
+        { status: 400 }
+      )
+    }
+
+    const {
+      downloadsEnabled,
+      expiresAt,
+      commentsEnabled,
+      coverImageId,
+    } = body as Record<string, unknown>
+
+    const { data: album, error } = await supabaseAdmin
       .from('family_albums')
       .select('*')
       .eq('share_code', shareCode)
@@ -270,10 +314,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       })
     }
 
-    const { data: updatedAlbum, error: updateError } = await supabase
+    const { data: updatedAlbum, error: updateError } = await supabaseAdmin
       .from('family_albums')
       .update(updates)
       .eq('id', album.id)
+      .eq('user_id', userId)
       .select()
       .single()
 
