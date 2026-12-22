@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { 
   generateShareCode, 
   generateUserColor,
@@ -7,6 +8,32 @@ import {
 } from '@/lib/collaborative'
 import { logger } from '@/lib/logger'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import type { Database } from '@/lib/supabase'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+async function getAuthenticatedUserId(request: NextRequest) {
+  const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', error)
+    return null
+  }
+
+  return user?.id ?? null
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -134,25 +161,20 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
     const shareCode = searchParams.get('shareCode')
 
-    if (shareCode) {
+    if (shareCode !== null) {
+      if (!/^[A-Z0-9]{6}$/.test(shareCode)) {
+        return NextResponse.json(
+          { error: 'Invalid shareCode' },
+          { status: 400 }
+        )
+      }
+
       // Get session by share code
       const { data: session, error } = await supabaseAdmin
         .from(COLLABORATIVE_SESSIONS_TABLE)
-        .select(`
-          *,
-          participants:collaborative_participants(
-            id,
-            user_id,
-            user_name,
-            user_color,
-            is_online,
-            last_seen,
-            joined_at
-          )
-        `)
+        .select('id, name, image_id')
         .eq('share_code', shareCode)
         .eq('is_active', true)
         .single()
@@ -174,10 +196,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ session })
     }
 
+    const userId = await getAuthenticatedUserId(request)
+
     if (!userId) {
       return NextResponse.json(
-        { error: 'Missing userId or shareCode parameter' },
-        { status: 400 }
+        { error: 'Authentication required' },
+        { status: 401 }
       )
     }
 
@@ -185,7 +209,13 @@ export async function GET(request: NextRequest) {
     const { data: sessions, error } = await supabaseAdmin
       .from(COLLABORATIVE_SESSIONS_TABLE)
       .select(`
-        *,
+        id,
+        name,
+        image_id,
+        created_by,
+        is_active,
+        created_at,
+        updated_at,
         participants:collaborative_participants(
           id,
           user_id,
