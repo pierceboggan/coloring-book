@@ -1,12 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
+import { generateShareCode } from '@/lib/share-code'
 
 export async function POST(request: NextRequest) {
   logger.info('API route /api/family-albums called')
   
   try {
-    const body = await request.json()
+    let body
+    try {
+      body = await request.json()
+    } catch {
+      return NextResponse.json(
+        { error: 'Request body must be valid JSON' },
+        { status: 400 }
+      )
+    }
+
     logger.info('Request body parsed', body)
     
     const {
@@ -163,9 +173,4 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
-}
-
-function generateShareCode(): string {
-  return Math.random().toString(36).substring(2, 15) + 
-         Math.random().toString(36).substring(2, 15)
 }
