@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, KeyboardEvent } from 'react'
-import { useAuth } from '@/contexts/AuthContext'
 import { Book, Plus, X } from 'lucide-react'
 import type { PhotobookJobStatus } from '@/lib/photobook/types'
 import { logger } from '@/lib/logger'
@@ -53,8 +52,6 @@ export function PhotobookCreator({ images, onClose }: PhotobookCreatorProps) {
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const expectedTotalRef = useRef(0)
   const POLL_INTERVAL_MS = 2000
-  const { user } = useAuth()
-
   const availableImages = images.filter(
     img =>
       !img.archived_at &&
@@ -359,13 +356,8 @@ export function PhotobookCreator({ images, onClose }: PhotobookCreatorProps) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          images: selectedImages.map(img => ({
-            id: img.id,
-            name: img.name,
-            coloring_page_url: img.coloring_page_url,
-          })),
+          imageIds: selectedImages.map(img => img.id),
           title: photobookTitle,
-          userId: user?.id,
         }),
       })
 
