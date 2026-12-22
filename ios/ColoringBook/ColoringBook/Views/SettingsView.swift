@@ -41,11 +41,26 @@ struct SettingsView: View {
 
                     // Kid Mode section
                     Section {
-                        Toggle("Kid Mode", isOn: $appState.isKidModeActive)
+                        Toggle(
+                            "Kid Mode",
+                            isOn: Binding(
+                                get: { appState.isKidModeActive },
+                                set: { isEnabled in
+                                    if isEnabled {
+                                        appState.enableKidMode()
+                                    }
+                                }
+                            )
+                        )
                             .tint(Color(hex: "FF6F91"))
 
                         if appState.isKidModeActive {
                             Text("Kid Mode locks the app to only show coloring pages")
+                                .font(.caption)
+                                .foregroundColor(Color(hex: "594144"))
+                        }
+                        if !appState.isParentPINConfigured {
+                            Text("Set a parent PIN in Kid Mode Settings before enabling Kid Mode.")
                                 .font(.caption)
                                 .foregroundColor(Color(hex: "594144"))
                         }
@@ -129,24 +144,20 @@ struct KidModeSettingsView: View {
         NavigationStack {
             Form {
                 Section {
-                    HStack {
-                        Text("Current Code")
-                        Spacer()
-                        Text(appState.parentCode)
-                            .foregroundColor(.secondary)
-                            .font(.system(.body, design: .monospaced))
-                    }
-                } header: {
-                    Text("Current Parent Code")
+                    Label(
+                        appState.isParentPINConfigured ? "Parent PIN is set" : "Parent PIN setup required",
+                        systemImage: appState.isParentPINConfigured ? "checkmark.shield.fill" : "lock.shield"
+                    )
+                    .foregroundColor(appState.isParentPINConfigured ? .green : Color(hex: "594144"))
                 } footer: {
-                    Text("This is the code needed to exit Kid Mode.")
+                    Text("The PIN is stored securely in this device's Keychain and is never displayed.")
                 }
 
                 Section {
-                    SecureField("New code (4+ digits)", text: $newCode)
+                    SecureField("New PIN (4+ digits)", text: $newCode)
                         .keyboardType(.numberPad)
 
-                    SecureField("Confirm new code", text: $confirmCode)
+                    SecureField("Confirm new PIN", text: $confirmCode)
                         .keyboardType(.numberPad)
 
                     if let errorMessage {
@@ -156,23 +167,28 @@ struct KidModeSettingsView: View {
                     }
 
                     if showSuccess {
-                        Label("Code updated!", systemImage: "checkmark.circle.fill")
+                        Label("PIN updated!", systemImage: "checkmark.circle.fill")
                             .foregroundColor(.green)
                             .font(.caption)
                     }
                 } header: {
-                    Text("Change Parent Code")
+                    Text("Parent PIN")
                 }
 
                 Section {
-                    Button("Save New Code") {
+                    Button(appState.isParentPINConfigured ? "Update Parent PIN" : "Set Parent PIN") {
                         saveCode()
                     }
                     .frame(maxWidth: .infinity)
                     .disabled(newCode.isEmpty || confirmCode.isEmpty)
                 }
+                header: {
+                    Text(appState.isParentPINConfigured ? "Update Parent PIN" : "Set Up Parent PIN")
+                } footer: {
+                    Text("If you forget the PIN, set a replacement here while using the parent account. The old PIN cannot be retrieved.")
+                }
             }
-            .navigationTitle("Kid Mode Settings")
+            .navigationTitle("Parent PIN")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -188,24 +204,15 @@ struct KidModeSettingsView: View {
         errorMessage = nil
         showSuccess = false
 
-        guard newCode.count >= 4 else {
-            errorMessage = "Code must be at least 4 characters"
+        guard appState.configureParentPIN(newCode, confirmation: confirmCode) else {
+            errorMessage = appState.parentPINError ?? "The PIN could not be saved."
             return
         }
-        guard newCode == confirmCode else {
-            errorMessage = "Codes don't match"
-            return
-        }
-
-        appState.parentCode = newCode
         showSuccess = true
         newCode = ""
         confirmCode = ""
 
-        // Auto-dismiss after brief delay
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            dismiss()
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { dismiss() }
     }
 }
 

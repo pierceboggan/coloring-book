@@ -228,11 +228,11 @@ struct ParentUnlockPrompt: View {
                     .font(.title3.bold())
                     .foregroundColor(Color(hex: "3A2E39"))
 
-                Text("Enter your parent code")
+                Text("Enter your parent PIN")
                     .font(.subheadline)
                     .foregroundColor(Color(hex: "594144").opacity(0.7))
 
-                SecureField("Code", text: $unlockCode)
+                SecureField("PIN", text: $unlockCode)
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.center)
                     .font(.title2.monospaced())
