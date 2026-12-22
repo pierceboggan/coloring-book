@@ -5,6 +5,10 @@ import { supabaseAdmin } from '@/lib/supabase-admin'
 import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 import {
+  createPhotobookStoragePath,
+  PHOTOBOOK_STORAGE_BUCKET,
+} from '@/lib/photobook/storage'
+import {
   parsePayload,
   serializePayload,
   type PhotobookImage,
@@ -17,7 +21,6 @@ const PDF_PAGE_HEIGHT = 841.89 // A4 height in points (11.69in * 72)
 const PAGE_MARGIN = 40
 const CAPTION_HEIGHT = 40
 const IMAGE_FETCH_TIMEOUT_MS = 15000
-const STORAGE_BUCKET = 'images'
 
 interface PagePlan {
   pageId: number
@@ -375,7 +378,7 @@ async function markJobFailed(jobId: string, message: string) {
   }
 }
 
-async function markJobCompleted(jobId: string, pdfPath: string, pdfUrl: string, pageCount: number) {
+async function markJobCompleted(jobId: string, pdfPath: string, pageCount: number) {
   const now = new Date().toISOString()
   const { error } = await supabaseAdmin
     .from('photobook_jobs')
@@ -384,7 +387,7 @@ async function markJobCompleted(jobId: string, pdfPath: string, pdfUrl: string, 
       processed_count: pageCount,
       total_count: pageCount,
       pdf_path: pdfPath,
-      pdf_url: pdfUrl,
+      pdf_url: null,
       completed_at: now,
       updated_at: now,
     })
@@ -395,14 +398,14 @@ async function markJobCompleted(jobId: string, pdfPath: string, pdfUrl: string, 
   }
 }
 
-async function insertPhotobookRecord(payload: PhotobookJobPayload, pdfUrl: string) {
+async function insertPhotobookRecord(payload: PhotobookJobPayload, pdfPath: string) {
   const now = new Date().toISOString()
   const { error } = await supabaseAdmin
     .from('photobooks')
     .insert({
       user_id: payload.userId,
       title: payload.title,
-      pdf_url: pdfUrl,
+      pdf_url: pdfPath,
       image_count: payload.images.length,
       created_at: now,
     })
@@ -417,11 +420,10 @@ async function generatePhotobookPdf(job: PhotobookJobRow, payload: PhotobookJobP
   const nodeStream = writer.getNodeStream()
   const readableStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>
 
-  const fileName = `photobook-${payload.userId}-${Date.now()}.pdf`
-  const filePath = `photobooks/${fileName}`
+  const filePath = createPhotobookStoragePath()
 
   const uploadPromise = supabaseAdmin.storage
-    .from(STORAGE_BUCKET)
+    .from(PHOTOBOOK_STORAGE_BUCKET)
     .upload(filePath, readableStream, {
       contentType: 'application/pdf',
       upsert: false,
@@ -446,14 +448,9 @@ async function generatePhotobookPdf(job: PhotobookJobRow, payload: PhotobookJobP
           throw error
         }
 
-        const publicUrlResult = supabaseAdmin.storage
-          .from(STORAGE_BUCKET)
-          .getPublicUrl(filePath)
-
-        const publicUrl = publicUrlResult.data.publicUrl
-
-        await insertPhotobookRecord(payload, publicUrl)
-        await markJobCompleted(job.id, data?.path ?? filePath, publicUrl, payload.images.length)
+        const storedPath = data?.path ?? filePath
+        await insertPhotobookRecord(payload, storedPath)
+        await markJobCompleted(job.id, storedPath, payload.images.length)
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown photobook failure'
         await markJobFailed(job.id, message)
