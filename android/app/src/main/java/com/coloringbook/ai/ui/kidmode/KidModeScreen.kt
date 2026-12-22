@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,7 @@ fun KidModeScreen(
     val images by viewModel.images.collectAsState()
     val currentIndex by viewModel.currentIndex.collectAsState()
     val showUnlockDialog by viewModel.showUnlockDialog.collectAsState()
+    val unlockError by viewModel.unlockError.collectAsState()
 
     Box(
         modifier = Modifier
@@ -154,6 +157,7 @@ fun KidModeScreen(
     if (showUnlockDialog) {
         UnlockDialog(
             onDismiss = { viewModel.dismissUnlock() },
+            error = unlockError,
             onUnlock = { pin -> viewModel.tryUnlock(pin) },
         )
     }
@@ -162,10 +166,10 @@ fun KidModeScreen(
 @Composable
 private fun UnlockDialog(
     onDismiss: () -> Unit,
-    onUnlock: (String) -> Boolean,
+    error: String?,
+    onUnlock: (String) -> Unit,
 ) {
     var pin by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -175,23 +179,20 @@ private fun UnlockDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = {
-                        pin = it
-                        error = false
+                        if (it.length <= 12 && it.all { digit -> digit in '0'..'9' }) pin = it
                     },
                     label = { Text("PIN") },
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
-                    isError = error,
-                    supportingText = if (error) {{ Text("Incorrect PIN") }} else null,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message) } },
                 )
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                if (!onUnlock(pin)) {
-                    error = true
-                    pin = ""
-                }
+                onUnlock(pin)
             }) {
                 Text("Unlock")
             }

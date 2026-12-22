@@ -1,40 +1,31 @@
 package com.coloringbook.ai.ui.kidmode
 
-import android.content.Context
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.coloringbook.ai.data.model.ColoringImage
 import com.coloringbook.ai.data.model.ImageStatus
 import com.coloringbook.ai.service.SupabaseService
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private val Context.kidModeDataStore by preferencesDataStore(name = "kid_mode_prefs")
-
 @HiltViewModel
 class KidModeViewModel @Inject constructor(
-    @ApplicationContext private val context: Context,
+    private val securityStore: KidModeSecurityStore,
     private val supabaseService: SupabaseService,
 ) : ViewModel() {
 
-    companion object {
-        private val KEY_ENABLED = booleanPreferencesKey("kid_mode_enabled")
-        private val KEY_PIN = stringPreferencesKey("kid_mode_pin")
-    }
-
     private val _isKidModeActive = MutableStateFlow(false)
     val isKidModeActive: StateFlow<Boolean> = _isKidModeActive.asStateFlow()
+
+    private val _hasPin = MutableStateFlow(false)
+    val hasPin: StateFlow<Boolean> = _hasPin.asStateFlow()
+
+    private val _isSecurityStateLoaded = MutableStateFlow(false)
+    val isSecurityStateLoaded: StateFlow<Boolean> = _isSecurityStateLoaded.asStateFlow()
 
     private val _images = MutableStateFlow<List<ColoringImage>>(emptyList())
     val images: StateFlow<List<ColoringImage>> = _images.asStateFlow()
@@ -45,20 +36,41 @@ class KidModeViewModel @Inject constructor(
     private val _showUnlockDialog = MutableStateFlow(false)
     val showUnlockDialog: StateFlow<Boolean> = _showUnlockDialog.asStateFlow()
 
+    private val _unlockError = MutableStateFlow<String?>(null)
+    val unlockError: StateFlow<String?> = _unlockError.asStateFlow()
+
+    private val _pinSetupError = MutableStateFlow<String?>(null)
+    val pinSetupError: StateFlow<String?> = _pinSetupError.asStateFlow()
+
+    private val _isSavingPin = MutableStateFlow(false)
+    val isSavingPin: StateFlow<Boolean> = _isSavingPin.asStateFlow()
+
     init {
         viewModelScope.launch {
-            _isKidModeActive.value = context.kidModeDataStore.data
-                .map { it[KEY_ENABLED] ?: false }
-                .first()
-            if (_isKidModeActive.value) loadCompletedImages()
+            try {
+                val state = securityStore.getState()
+                _hasPin.value = state.hasPin
+                _isKidModeActive.value = state.isEnabled
+                if (_isKidModeActive.value) loadCompletedImages()
+            } catch (exception: Exception) {
+                _pinSetupError.value =
+                    exception.message ?: "Unable to load parental control settings."
+            } finally {
+                _isSecurityStateLoaded.value = true
+            }
         }
     }
 
-    fun enableKidMode() {
+    fun enableKidMode(onEnabled: () -> Unit) {
         viewModelScope.launch {
-            context.kidModeDataStore.edit { it[KEY_ENABLED] = true }
-            _isKidModeActive.value = true
-            loadCompletedImages()
+            try {
+                securityStore.setEnabled(true)
+                _isKidModeActive.value = true
+                loadCompletedImages()
+                onEnabled()
+            } catch (exception: Exception) {
+                _pinSetupError.value = exception.message ?: "Unable to enable Kid Mode."
+            }
         }
     }
 
@@ -68,28 +80,62 @@ class KidModeViewModel @Inject constructor(
 
     fun dismissUnlock() {
         _showUnlockDialog.value = false
+        _unlockError.value = null
     }
 
-    fun tryUnlock(pin: String): Boolean {
-        return viewModelScope.let {
-            val storedPin = "1234" // Default PIN
-            if (pin == storedPin) {
-                viewModelScope.launch {
-                    context.kidModeDataStore.edit { it[KEY_ENABLED] = false }
+    fun tryUnlock(pin: String) {
+        _unlockError.value = null
+        viewModelScope.launch {
+            try {
+                if (securityStore.verifyPin(pin)) {
+                    securityStore.setEnabled(false)
                     _isKidModeActive.value = false
                     _showUnlockDialog.value = false
+                } else {
+                    _unlockError.value = "Incorrect PIN."
                 }
-                true
-            } else {
-                false
+            } catch (exception: Exception) {
+                _unlockError.value =
+                    exception.message ?: "Unable to verify the parent PIN. Please try again."
             }
         }
     }
 
-    fun setPin(newPin: String) {
-        viewModelScope.launch {
-            context.kidModeDataStore.edit { it[KEY_PIN] = newPin }
+    fun setPin(
+        newPin: String,
+        confirmation: String,
+        enableKidMode: Boolean,
+        onConfigured: () -> Unit,
+    ) {
+        _pinSetupError.value = when {
+            !KidModePinPolicy.isValid(newPin) -> "PIN must contain 4 to 12 digits."
+            newPin != confirmation -> "PINs do not match."
+            else -> null
         }
+        if (_pinSetupError.value != null) return
+
+        viewModelScope.launch {
+            _isSavingPin.value = true
+            try {
+                securityStore.setPin(newPin)
+                _hasPin.value = true
+                if (enableKidMode) {
+                    securityStore.setEnabled(true)
+                    _isKidModeActive.value = true
+                    loadCompletedImages()
+                }
+                onConfigured()
+            } catch (exception: Exception) {
+                _pinSetupError.value =
+                    exception.message ?: "Unable to securely save the parent PIN."
+            } finally {
+                _isSavingPin.value = false
+            }
+        }
+    }
+
+    fun clearPinSetupError() {
+        _pinSetupError.value = null
     }
 
     fun nextImage() {
