@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
+import type { Database } from '@/lib/supabase'
 import { 
   generateShareCode, 
   generateUserColor,
@@ -8,14 +10,122 @@ import {
 import { logger } from '@/lib/logger'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+type CreateSessionBody = {
+  name: string
+  imageId: string
+  userId: string
+  userName: string
+}
+
+function isCreateSessionBody(value: unknown): value is CreateSessionBody {
+  if (typeof value !== 'object' || value === null) {
+    return false
+  }
+
+  const body = value as Record<string, unknown>
+  return typeof body.name === 'string' && body.name.trim() !== ''
+    && typeof body.imageId === 'string' && body.imageId.trim() !== ''
+    && typeof body.userId === 'string' && body.userId.trim() !== ''
+    && typeof body.userName === 'string' && body.userName.trim() !== ''
+}
+
+async function getVerifiedUserId(request: NextRequest) {
+  const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', error)
+    return null
+  }
+
+  return user?.id ?? null
+}
+
 export async function POST(request: NextRequest) {
   try {
-    const { name, imageId, userId, userName } = await request.json()
+    let body: CreateSessionBody
 
-    if (!name || !imageId || !userId || !userName) {
+    try {
+      const parsedBody: unknown = await request.json()
+      if (!isCreateSessionBody(parsedBody)) {
+        return NextResponse.json(
+          { error: 'Valid name, imageId, userId, and userName are required' },
+          { status: 400 }
+        )
+      }
+      body = parsedBody
+    } catch (error) {
+      logger.warn('Failed to parse collaborative session request body', { error })
       return NextResponse.json(
-        { error: 'Missing required fields: name, imageId, userId, userName' },
+        { error: 'Request body must be valid JSON' },
         { status: 400 }
+      )
+    }
+
+    const { name, imageId, userId: requestedUserId, userName } = body
+
+    const userId = await getVerifiedUserId(request)
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
+    if (requestedUserId !== userId) {
+      logger.warn('User supplied a mismatched collaborative session userId', {
+        authenticatedUserId: userId,
+        requestedUserId,
+      })
+      return NextResponse.json(
+        { error: 'userId must match the authenticated user' },
+        { status: 403 }
+      )
+    }
+
+    const { data: image, error: imageError } = await supabaseAdmin
+      .from('images')
+      .select('id, user_id')
+      .eq('id', imageId)
+      .single()
+
+    if (imageError) {
+      if (imageError.code === 'PGRST116') {
+        return NextResponse.json(
+          { error: 'Image not found' },
+          { status: 404 }
+        )
+      }
+
+      logger.error('Error verifying collaborative session image ownership', imageError)
+      return NextResponse.json(
+        { error: 'Failed to verify image ownership' },
+        { status: 500 }
+      )
+    }
+
+    if (!image || image.user_id !== userId) {
+      logger.warn('User attempted to create a collaborative session for an image they do not own', {
+        imageId,
+        ownerId: image?.user_id,
+        requesterId: userId,
+      })
+      return NextResponse.json(
+        { error: 'You do not have permission to share this image' },
+        { status: 403 }
       )
     }
 
