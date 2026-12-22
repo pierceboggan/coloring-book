@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(arrayBuffer)
 
     const fileExtension = path.extname(file.name) || '.jpg'
-    const storagePath = `uploads/${Date.now()}-${randomUUID()}${fileExtension}`
+    const storagePath = `users/${encodeURIComponent(userId)}/uploads/${Date.now()}-${randomUUID()}${fileExtension}`
 
     const { error: storageError } = await supabaseAdmin.storage
       .from('images')

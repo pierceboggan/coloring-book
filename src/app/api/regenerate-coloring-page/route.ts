@@ -142,7 +142,12 @@ export async function POST(request: NextRequest) {
 
     // Generate new coloring page with enhanced prompt based on feedback
     const enhancedPrompt = createEnhancedPrompt(feedback)
-    const regeneratedColoringPageUrl = await generateColoringPageWithFeedback(imageData.original_url, enhancedPrompt, provider)
+    const regeneratedColoringPageUrl = await generateColoringPageWithFeedback(
+      imageData.original_url,
+      enhancedPrompt,
+      userId,
+      provider
+    )
 
     logger.info('Saving regeneration data...')
 
@@ -216,9 +221,10 @@ function createEnhancedPrompt(feedback: string): string {
 async function generateColoringPageWithFeedback(
   imageUrl: string,
   enhancedPrompt: string,
+  userId: string,
   provider?: ImageGenerationProvider,
 ): Promise<string> {
   // This is similar to the original generateColoringPage function but with custom prompt
   const { generateColoringPageWithCustomPrompt } = await import('@/lib/openai')
-  return await generateColoringPageWithCustomPrompt(imageUrl, enhancedPrompt, { provider })
+  return await generateColoringPageWithCustomPrompt(imageUrl, enhancedPrompt, { provider, userId })
 }

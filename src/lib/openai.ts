@@ -29,6 +29,7 @@ export interface ImageGenerationResult {
 export interface ColoringPageOptions {
   age?: number
   provider?: ImageGenerationProvider
+  userId?: string
 }
 
 interface PromptConfig {
@@ -39,6 +40,7 @@ interface PromptConfig {
 interface GenerationOptions {
   detail?: ImageDetailLevel
   provider?: ImageGenerationProvider
+  userId?: string
 }
 
 interface ProviderGenerationResult {
@@ -192,6 +194,7 @@ export async function generateColoringPageDetailed(imageUrl: string, options: Co
   return generateColoringPageWithCustomPromptDetailed(imageUrl, prompt, {
     detail: detailLevel,
     provider: options.provider,
+    userId: options.userId,
   })
 }
 
@@ -258,7 +261,9 @@ export async function generateColoringPageWithCustomPromptDetailed(
     buffer = await addWatermark(buffer)
 
     const fileName = `coloring-page-${provider}-${Date.now()}.png`
-    const filePath = `coloring-pages/${fileName}`
+    const filePath = options.userId
+      ? `users/${encodeURIComponent(options.userId)}/coloring-pages/${fileName}`
+      : `coloring-pages/${fileName}`
 
     logger.debug('Uploading coloring page to Supabase storage', { filePath })
     const { error: uploadError } = await supabase.storage

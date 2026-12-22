@@ -156,7 +156,8 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
 
       const fileExt = file.name.split('.').pop()
       const fileName = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}.${fileExt}`
-      const filePath = `uploads/${fileName}`
+      const ownerId = user?.id || 'anonymous'
+      const filePath = `users/${encodeURIComponent(ownerId)}/uploads/${fileName}`
 
       const { error: uploadError } = await supabase.storage
         .from('images')
@@ -171,7 +172,7 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
       const imageData = {
         name: file.name,
         original_url: publicUrl,
-        user_id: user?.id || 'anonymous',
+        user_id: ownerId,
         status: 'processing' as const
       }
 
