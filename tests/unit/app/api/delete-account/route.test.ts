@@ -21,7 +21,7 @@ vi.mock('@/lib/supabase-admin', () => ({
     },
     from: mocks.from,
     storage: {
-      from: vi.fn(() => ({ remove: mocks.remove })),
+      from: vi.fn((bucket: string) => ({ remove: (paths: string[]) => mocks.remove(bucket, paths) })),
     },
   },
 }))
@@ -68,14 +68,14 @@ describe('DELETE /api/delete-account', () => {
       },
       photobook_jobs: {
         data: [{
-          pdf_path: 'photobooks/photobook-user-1-123.pdf',
-          pdf_url: 'https://test.supabase.co/storage/v1/object/public/images/photobooks/photobook-user-1-123.pdf',
+          pdf_path: '00000000-0000-4000-8000-000000000001.pdf',
+          pdf_url: 'https://test.supabase.co/storage/v1/object/public/photobooks/00000000-0000-4000-8000-000000000001.pdf',
         }],
         error: null,
       },
       photobooks: {
         data: [{
-          pdf_url: 'https://test.supabase.co/storage/v1/object/public/images/photobooks/older-book.pdf',
+          pdf_url: '00000000-0000-4000-8000-000000000002.pdf',
         }],
         error: null,
       },
@@ -113,14 +113,15 @@ describe('DELETE /api/delete-account', () => {
       ['photobook_jobs', 'user_id', 'user-1'],
       ['photobooks', 'user_id', 'user-1'],
     ])
-    expect(mocks.remove).toHaveBeenCalledWith([
+    expect(mocks.remove).toHaveBeenCalledWith('images', [
       'originals/photo.png',
       'generated/page.png',
-      'generated/variant.png',
       'generated/regenerated.png',
-      'photobooks/photobook-user-1-123.pdf',
-      'photobooks/older-book.pdf',
     ])
+    expect(mocks.remove).toHaveBeenCalledWith(
+      'photobooks',
+      ['00000000-0000-4000-8000-000000000001.pdf', '00000000-0000-4000-8000-000000000002.pdf']
+    )
     expect(mocks.deleteImages).toHaveBeenCalled()
     expect(mocks.deleteUser).toHaveBeenCalledWith('user-1')
   })
@@ -152,6 +153,18 @@ describe('DELETE /api/delete-account', () => {
 
     expect(response.status).toBe(500)
     expect(await response.json()).toEqual({ error: 'Unable to remove stored images' })
+    expect(mocks.deleteImages).not.toHaveBeenCalled()
+    expect(mocks.deleteUser).not.toHaveBeenCalled()
+  })
+
+  it('does not delete the account if photobook storage removal fails', async () => {
+    mocks.remove.mockImplementation((bucket: string) => ({
+      error: bucket === 'photobooks' ? new Error('storage unavailable') : null,
+    }))
+
+    const response = await DELETE(createRequest('Bearer session-token'))
+
+    expect(response.status).toBe(500)
     expect(mocks.deleteImages).not.toHaveBeenCalled()
     expect(mocks.deleteUser).not.toHaveBeenCalled()
   })
