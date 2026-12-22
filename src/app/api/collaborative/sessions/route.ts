@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { 
   generateShareCode, 
   generateUserColor,
@@ -7,6 +8,49 @@ import {
 } from '@/lib/collaborative'
 import { logger } from '@/lib/logger'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import type { Database } from '@/lib/supabase'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+const SESSION_SELECT = `
+  *,
+  participants:collaborative_participants(
+    id,
+    user_id,
+    user_name,
+    user_color,
+    is_online,
+    last_seen,
+    joined_at
+  )
+`
+
+async function getAuthenticatedUserId(request: NextRequest) {
+  const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', error)
+    return null
+  }
+
+  return user?.id ?? null
+}
+
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -134,25 +178,13 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
-    const userId = searchParams.get('userId')
     const shareCode = searchParams.get('shareCode')
 
     if (shareCode) {
       // Get session by share code
       const { data: session, error } = await supabaseAdmin
         .from(COLLABORATIVE_SESSIONS_TABLE)
-        .select(`
-          *,
-          participants:collaborative_participants(
-            id,
-            user_id,
-            user_name,
-            user_color,
-            is_online,
-            last_seen,
-            joined_at
-          )
-        `)
+        .select(SESSION_SELECT)
         .eq('share_code', shareCode)
         .eq('is_active', true)
         .single()
@@ -174,42 +206,65 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ session })
     }
 
-    if (!userId) {
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId || !isUuid(userId)) {
       return NextResponse.json(
-        { error: 'Missing userId or shareCode parameter' },
-        { status: 400 }
+        { error: 'Authentication required' },
+        { status: 401 }
       )
     }
 
-    // Get user's sessions (created or participated)
-    const { data: sessions, error } = await supabaseAdmin
-      .from(COLLABORATIVE_SESSIONS_TABLE)
-      .select(`
-        *,
-        participants:collaborative_participants(
-          id,
-          user_id,
-          user_name,
-          user_color,
-          is_online,
-          last_seen,
-          joined_at
-        )
-      `)
-      .or(`created_by.eq.${userId},participants.user_id.eq.${userId}`)
-      .eq('is_active', true)
-      .order('updated_at', { ascending: false })
+    const [{ data: createdSessions, error: createdError }, { data: participationRows, error: participantError }] = await Promise.all([
+      supabaseAdmin
+        .from(COLLABORATIVE_SESSIONS_TABLE)
+        .select(SESSION_SELECT)
+        .eq('created_by', userId)
+        .eq('is_active', true),
+      supabaseAdmin
+        .from(COLLABORATIVE_PARTICIPANTS_TABLE)
+        .select('session_id')
+        .eq('user_id', userId),
+    ])
 
-    if (error) {
-      logger.error('Error fetching user sessions', error)
+    if (createdError || participantError) {
+      logger.error('Error fetching user sessions', createdError || participantError)
       return NextResponse.json(
         { error: 'Failed to fetch sessions' },
         { status: 500 }
       )
     }
 
-    return NextResponse.json({ sessions })
+    const createdSessionIds = new Set((createdSessions || []).map(session => session.id))
+    const participantSessionIds = [...new Set(
+      (participationRows || [])
+        .map(participant => participant.session_id)
+        .filter(sessionId => !createdSessionIds.has(sessionId))
+    )]
 
+    let participatedSessions: typeof createdSessions = []
+    if (participantSessionIds.length > 0) {
+      const { data, error } = await supabaseAdmin
+        .from(COLLABORATIVE_SESSIONS_TABLE)
+        .select(SESSION_SELECT)
+        .in('id', participantSessionIds)
+        .eq('is_active', true)
+
+      if (error) {
+        logger.error('Error fetching participated sessions', error)
+        return NextResponse.json(
+          { error: 'Failed to fetch sessions' },
+          { status: 500 }
+        )
+      }
+
+      participatedSessions = data
+    }
+
+    const sessions = [...(createdSessions || []), ...(participatedSessions || [])]
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+
+    return NextResponse.json({ sessions })
   } catch (error) {
     logger.error('Error in GET /api/collaborative/sessions', error)
     return NextResponse.json(
