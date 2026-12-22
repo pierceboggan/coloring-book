@@ -1,17 +1,22 @@
 package com.coloringbook.ai.ui.navigation
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -29,6 +34,7 @@ import com.coloringbook.ai.ui.auth.AuthViewModel
 import com.coloringbook.ai.ui.auth.WelcomeScreen
 import com.coloringbook.ai.ui.canvas.ColoringCanvasScreen
 import com.coloringbook.ai.ui.dashboard.DashboardScreen
+import com.coloringbook.ai.ui.kidmode.KidModeAccessPolicy
 import com.coloringbook.ai.ui.kidmode.KidModeScreen
 import com.coloringbook.ai.ui.kidmode.KidModeViewModel
 import com.coloringbook.ai.ui.settings.SettingsScreen
@@ -40,67 +46,133 @@ fun AppNavHost(
     authViewModel: AuthViewModel,
 ) {
     val navController = rememberNavController()
+    val kidModeViewModel: KidModeViewModel = hiltViewModel()
+    val isKidModeActive by kidModeViewModel.isKidModeActive.collectAsState()
+    val isKidModeStateLoaded by kidModeViewModel.isKidModeStateLoaded.collectAsState()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val isKidModeCanvas = currentRoute == Screen.Canvas.route &&
+        backStackEntry?.arguments?.getBoolean("fromKidMode") == true
 
-    val startDestination = when (authState) {
-        is AuthState.Loading -> Screen.Welcome.route
-        is AuthState.Unauthenticated -> Screen.Welcome.route
-        is AuthState.Authenticated -> Screen.Main.route
+    val initialDestination = remember(isKidModeStateLoaded) {
+        KidModeAccessPolicy.resolveRootDestination(
+            authState = authState,
+            isKidModeStateLoaded = isKidModeStateLoaded,
+            isKidModeActive = isKidModeActive,
+        )
     }
 
-    NavHost(
-        navController = navController,
-        startDestination = startDestination,
-    ) {
-        composable(Screen.Welcome.route) {
-            WelcomeScreen(
-                onNavigateToAuth = {
-                    navController.navigate(Screen.Auth.route)
-                },
-            )
+    LaunchedEffect(isKidModeStateLoaded, isKidModeActive, authState, currentRoute) {
+        if (!isKidModeStateLoaded) return@LaunchedEffect
+
+        val destination = when {
+            isKidModeActive &&
+                currentRoute != null &&
+                !KidModeAccessPolicy.isRouteAllowedWhileLocked(currentRoute, isKidModeCanvas) ->
+                Screen.KidMode.route
+            !isKidModeActive && currentRoute == Screen.KidMode.route -> when (authState) {
+                is AuthState.Loading -> null
+                is AuthState.Unauthenticated -> Screen.Welcome.route
+                is AuthState.Authenticated -> Screen.Main.route
+            }
+            else -> null
         }
 
-        composable(Screen.Auth.route) {
-            AuthScreen(
-                authViewModel = authViewModel,
-                onAuthSuccess = {
-                    navController.navigate(Screen.Main.route) {
-                        popUpTo(0) { inclusive = true }
-                    }
-                },
-            )
+        if (destination != null && destination != currentRoute) {
+            navController.navigate(destination) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
         }
+    }
 
-        composable(Screen.Main.route) {
-            MainScreen(
-                authViewModel = authViewModel,
-                navController = navController,
-            )
+    when {
+        initialDestination == null -> {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
         }
-
-        composable(
-            route = Screen.Canvas.route,
-            arguments = listOf(navArgument("imageId") { type = NavType.StringType }),
-        ) {
-            ColoringCanvasScreen(
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable(Screen.KidMode.route) {
-            val kidModeViewModel: KidModeViewModel = hiltViewModel()
+        isKidModeActive &&
+            currentRoute != null &&
+            !KidModeAccessPolicy.isRouteAllowedWhileLocked(currentRoute, isKidModeCanvas) -> {
             KidModeScreen(
                 viewModel = kidModeViewModel,
                 onColorPage = { imageId ->
-                    navController.navigate(Screen.Canvas.createRoute(imageId))
+                    navController.navigate(Screen.Canvas.createRoute(imageId, fromKidMode = true))
                 },
             )
         }
+        else -> {
+            NavHost(
+                navController = navController,
+                startDestination = initialDestination,
+            ) {
+                composable(Screen.Welcome.route) {
+                    WelcomeScreen(
+                        onNavigateToAuth = {
+                            navController.navigate(Screen.Auth.route)
+                        },
+                    )
+                }
+
+                composable(Screen.Auth.route) {
+                    AuthScreen(
+                        authViewModel = authViewModel,
+                        onAuthSuccess = {
+                            navController.navigate(Screen.Main.route) {
+                                popUpTo(0) { inclusive = true }
+                            }
+                        },
+                    )
+                }
+
+                composable(Screen.Main.route) {
+                    MainScreen(
+                        authViewModel = authViewModel,
+                        kidModeViewModel = kidModeViewModel,
+                        navController = navController,
+                    )
+                }
+
+                composable(
+                    route = Screen.Canvas.route,
+                    arguments = listOf(
+                        navArgument("imageId") { type = NavType.StringType },
+                        navArgument("fromKidMode") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
+                ) {
+                    ColoringCanvasScreen(
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+
+                composable(Screen.KidMode.route) {
+                    KidModeScreen(
+                        viewModel = kidModeViewModel,
+                        onColorPage = { imageId ->
+                            navController.navigate(Screen.Canvas.createRoute(imageId, fromKidMode = true))
+                        },
+                    )
+                }
+            }
+        }
     }
+
+    BackHandler(
+        enabled = KidModeAccessPolicy.shouldConsumeBack(
+            isKidModeStateLoaded = isKidModeStateLoaded,
+            isKidModeActive = isKidModeActive,
+        ),
+    ) {}
 }
 
 @Composable
 private fun MainScreen(
     authViewModel: AuthViewModel,
+    kidModeViewModel: KidModeViewModel,
     navController: androidx.navigation.NavHostController,
 ) {
     val innerNavController = rememberNavController()
@@ -163,7 +235,6 @@ private fun MainScreen(
             }
 
             composable(Screen.Settings.route) {
-                val kidModeViewModel: KidModeViewModel = hiltViewModel()
                 SettingsScreen(
                     authViewModel = authViewModel,
                     kidModeViewModel = kidModeViewModel,

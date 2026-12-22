@@ -19,8 +19,9 @@ sealed class Screen(val route: String) {
     data object Upload : Screen("upload")
     data object Albums : Screen("albums")
     data object Settings : Screen("settings")
-    data object Canvas : Screen("canvas/{imageId}") {
-        fun createRoute(imageId: String) = "canvas/$imageId"
+    data object Canvas : Screen("canvas/{imageId}?fromKidMode={fromKidMode}") {
+        fun createRoute(imageId: String, fromKidMode: Boolean = false) =
+            "canvas/$imageId?fromKidMode=$fromKidMode"
     }
     data object ImageDetail : Screen("image/{imageId}") {
         fun createRoute(imageId: String) = "image/$imageId"
