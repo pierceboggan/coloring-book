@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { 
   generateUserColor,
   COLLABORATIVE_SESSIONS_TABLE,
@@ -6,22 +7,91 @@ import {
 } from '@/lib/collaborative'
 import { logger } from '@/lib/logger'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import type { Database } from '@/lib/supabase'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+async function getAuthenticatedUserId(request: NextRequest) {
+  const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', error)
+    return null
+  }
+
+  return user?.id ?? null
+}
+
+async function getRequestBody(request: NextRequest) {
+  try {
+    const body: unknown = await request.json()
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return null
+    }
+
+    return body as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
 
 // POST /api/collaborative/sessions/[sessionId]/join - Join a collaborative session
 export async function POST(
   request: NextRequest,
-  { params }: { params: { sessionId: string } }
+  { params }: { params: Promise<{ sessionId: string }> }
 ) {
   try {
-    const { userId, userName } = await request.json()
-    const { sessionId } = params
-
-    if (!userId || !userName) {
+    const { sessionId } = await params
+    const userId = await getAuthenticatedUserId(request)
+    if (!userId) {
       return NextResponse.json(
-        { error: 'Missing required fields: userId, userName' },
+        { error: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
+    const body = await getRequestBody(request)
+    if (!body) {
+      return NextResponse.json(
+        { error: 'Invalid request body' },
         { status: 400 }
       )
     }
+
+    if (body.userId !== undefined && typeof body.userId !== 'string') {
+      return NextResponse.json(
+        { error: 'Invalid userId' },
+        { status: 400 }
+      )
+    }
+
+    if (body.userId !== undefined && body.userId !== userId) {
+      return NextResponse.json(
+        { error: 'User ID does not match authenticated user' },
+        { status: 403 }
+      )
+    }
+
+    if (typeof body.userName !== 'string' || !body.userName.trim()) {
+      return NextResponse.json(
+        { error: 'Missing required field: userName' },
+        { status: 400 }
+      )
+    }
+
+    const userName = body.userName.trim()
 
     // Check if session exists and is active
     const { data: session, error: sessionError } = await supabaseAdmin
@@ -129,16 +199,37 @@ export async function POST(
 // DELETE /api/collaborative/sessions/[sessionId]/join - Leave a collaborative session
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { sessionId: string } }
+  { params }: { params: Promise<{ sessionId: string }> }
 ) {
   try {
-    const { userId } = await request.json()
-    const { sessionId } = params
-
+    const { sessionId } = await params
+    const userId = await getAuthenticatedUserId(request)
     if (!userId) {
       return NextResponse.json(
-        { error: 'Missing userId' },
+        { error: 'Authentication required' },
+        { status: 401 }
+      )
+    }
+
+    const body = await getRequestBody(request)
+    if (!body) {
+      return NextResponse.json(
+        { error: 'Invalid request body' },
         { status: 400 }
+      )
+    }
+
+    if (body.userId !== undefined && typeof body.userId !== 'string') {
+      return NextResponse.json(
+        { error: 'Invalid userId' },
+        { status: 400 }
+      )
+    }
+
+    if (body.userId !== undefined && body.userId !== userId) {
+      return NextResponse.json(
+        { error: 'User ID does not match authenticated user' },
+        { status: 403 }
       )
     }
 
