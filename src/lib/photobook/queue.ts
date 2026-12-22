@@ -4,6 +4,7 @@ import { PassThrough, Readable } from 'stream'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
+import { fetchPhotobookImageBuffer } from '@/lib/photobook/image-fetch'
 import {
   parsePayload,
   serializePayload,
@@ -16,7 +17,6 @@ const PDF_PAGE_WIDTH = 595.28 // A4 width in points (8.27in * 72)
 const PDF_PAGE_HEIGHT = 841.89 // A4 height in points (11.69in * 72)
 const PAGE_MARGIN = 40
 const CAPTION_HEIGHT = 40
-const IMAGE_FETCH_TIMEOUT_MS = 15000
 const STORAGE_BUCKET = 'images'
 
 interface PagePlan {
@@ -170,22 +170,6 @@ function buildImagePageContent(
   return Buffer.from(lines.join('\n') + '\n', 'utf8')
 }
 
-async function fetchImageBuffer(url: string) {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS)
-
-  try {
-    const response = await fetch(url, { signal: controller.signal })
-    if (!response.ok) {
-      throw new Error(`Failed to fetch image ${url}: ${response.status} ${response.statusText}`)
-    }
-    const arrayBuffer = await response.arrayBuffer()
-    return Buffer.from(arrayBuffer)
-  } finally {
-    clearTimeout(timeout)
-  }
-}
-
 async function prepareImage(buffer: Buffer) {
   const { data, info } = await sharp(buffer)
     .jpeg({ quality: 90 })
@@ -272,7 +256,7 @@ async function writePhotobookPdf(job: PhotobookJobRow, payload: PhotobookJobPayl
         },
       },
       async (span) => {
-        const buffer = await fetchImageBuffer(plan.image!.coloring_page_url)
+        const buffer = await fetchPhotobookImageBuffer(plan.image!.coloring_page_url)
         const processed = await prepareImage(buffer)
         span.setAttribute('photobook.image.width', processed.width)
         span.setAttribute('photobook.image.height', processed.height)
