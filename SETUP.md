@@ -25,18 +25,41 @@ CREATE TABLE images (
 -- Create storage bucket for images
 INSERT INTO storage.buckets (id, name, public) VALUES ('images', 'images', true);
 
--- Set up RLS policies
+-- Security migration (safe to rerun; existing rows are not changed)
 ALTER TABLE images ENABLE ROW LEVEL SECURITY;
 
--- Allow anonymous users to insert and read their own images
-CREATE POLICY "Users can insert images" ON images FOR INSERT WITH CHECK (true);
-CREATE POLICY "Users can view images" ON images FOR SELECT USING (true);
-CREATE POLICY "Users can update their images" ON images FOR UPDATE USING (user_id = 'anonymous' OR auth.uid()::text = user_id);
+-- Remove the legacy table-wide access and any grants inherited from PUBLIC.
+REVOKE ALL PRIVILEGES ON TABLE public.images FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.images TO authenticated;
+
+-- Remove the legacy permissive policies before installing owner-scoped ones.
+DROP POLICY IF EXISTS "Users can insert images" ON public.images;
+DROP POLICY IF EXISTS "Users can view images" ON public.images;
+DROP POLICY IF EXISTS "Users can update their images" ON public.images;
+DROP POLICY IF EXISTS images_select_own ON public.images;
+DROP POLICY IF EXISTS images_insert_own ON public.images;
+DROP POLICY IF EXISTS images_update_own ON public.images;
+
+CREATE POLICY images_select_own ON public.images
+  FOR SELECT TO authenticated
+  USING (auth.uid()::text = user_id);
+
+CREATE POLICY images_insert_own ON public.images
+  FOR INSERT TO authenticated
+  WITH CHECK (auth.uid()::text = user_id);
+
+CREATE POLICY images_update_own ON public.images
+  FOR UPDATE TO authenticated
+  USING (auth.uid()::text = user_id)
+  WITH CHECK (auth.uid()::text = user_id);
+-- End security migration
 
 -- Storage policies
 CREATE POLICY "Anyone can upload images" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'images');
 CREATE POLICY "Anyone can view images" ON storage.objects FOR SELECT USING (bucket_id = 'images');
 ```
+
+For an existing project, run only the **Security migration** statements above in the SQL editor. This migration is idempotent and preserves image rows. Rows with legacy `user_id` values such as `anonymous` will no longer be accessible to client sessions; reconcile or remove those rows separately if they need to be retained. The server-side service role continues to bypass RLS as before.
 
 ## 2. OpenAI Setup
 
