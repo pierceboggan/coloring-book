@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material.icons.filled.DeleteForever
@@ -19,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -31,6 +33,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.coloringbook.ai.ui.auth.AuthViewModel
 import com.coloringbook.ai.ui.kidmode.KidModeViewModel
@@ -43,8 +47,14 @@ fun SettingsScreen(
     onNavigateToKidMode: () -> Unit,
 ) {
     val isKidModeActive by kidModeViewModel.isKidModeActive.collectAsState()
+    val hasPin by kidModeViewModel.hasPin.collectAsState()
+    val isSecurityStateLoaded by kidModeViewModel.isSecurityStateLoaded.collectAsState()
+    val pinSetupError by kidModeViewModel.pinSetupError.collectAsState()
+    val isSavingPin by kidModeViewModel.isSavingPin.collectAsState()
     var showSignOutDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+    var enableKidModeAfterPinSetup by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -86,17 +96,30 @@ fun SettingsScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 ListItem(
                     headlineContent = { Text("Kid Mode") },
-                    supportingContent = { Text("Lock app to coloring-only experience") },
+                    supportingContent = {
+                        Text(
+                            if (isSecurityStateLoaded) {
+                                "Lock app to coloring-only experience"
+                            } else {
+                                "Loading parental controls..."
+                            }
+                        )
+                    },
                     leadingContent = {
                         Icon(Icons.Filled.ChildCare, contentDescription = null)
                     },
                     trailingContent = {
                         Switch(
                             checked = isKidModeActive,
+                            enabled = isSecurityStateLoaded,
                             onCheckedChange = { enabled ->
                                 if (enabled) {
-                                    kidModeViewModel.enableKidMode()
-                                    onNavigateToKidMode()
+                                    if (hasPin) {
+                                        kidModeViewModel.enableKidMode(onNavigateToKidMode)
+                                    } else {
+                                        enableKidModeAfterPinSetup = true
+                                        showPinSetupDialog = true
+                                    }
                                 } else {
                                     kidModeViewModel.requestUnlock()
                                 }
@@ -104,6 +127,17 @@ fun SettingsScreen(
                         )
                     },
                 )
+                TextButton(
+                    enabled = isSecurityStateLoaded,
+                    onClick = {
+                        kidModeViewModel.clearPinSetupError()
+                        enableKidModeAfterPinSetup = false
+                        showPinSetupDialog = true
+                    },
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+                ) {
+                    Text(if (hasPin) "Change parent PIN" else "Set up parent PIN")
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -151,6 +185,31 @@ fun SettingsScreen(
         }
     }
 
+    if (showPinSetupDialog) {
+        PinSetupDialog(
+            error = pinSetupError,
+            isSaving = isSavingPin,
+            enablesKidMode = enableKidModeAfterPinSetup,
+            onDismiss = {
+                if (!isSavingPin) {
+                    showPinSetupDialog = false
+                    kidModeViewModel.clearPinSetupError()
+                }
+            },
+            onPinChanged = { kidModeViewModel.clearPinSetupError() },
+            onSetup = { pin, confirmation ->
+                kidModeViewModel.setPin(
+                    pin,
+                    confirmation,
+                    enableKidModeAfterPinSetup,
+                ) {
+                    showPinSetupDialog = false
+                    if (enableKidModeAfterPinSetup) onNavigateToKidMode()
+                }
+            },
+        )
+    }
+
     if (showSignOutDialog) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
@@ -183,4 +242,77 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+@Composable
+private fun PinSetupDialog(
+    error: String?,
+    isSaving: Boolean,
+    enablesKidMode: Boolean,
+    onDismiss: () -> Unit,
+    onPinChanged: () -> Unit,
+    onSetup: (String, String) -> Unit,
+) {
+    var pin by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (enablesKidMode) "Set Up Parent PIN" else "Change Parent PIN") },
+        text = {
+            Column {
+                Text(
+                    if (enablesKidMode) {
+                        "Choose a new 4 to 12 digit PIN. Previously saved PINs must be set up again."
+                    } else {
+                        "Choose a new 4 to 12 digit PIN and confirm it."
+                    }
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = {
+                        if (it.length <= 12 && it.all { digit -> digit in '0'..'9' }) pin = it
+                        onPinChanged()
+                    },
+                    label = { Text("New PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = confirmation,
+                    onValueChange = {
+                        if (it.length <= 12 && it.all { digit -> digit in '0'..'9' }) confirmation = it
+                        onPinChanged()
+                    },
+                    label = { Text("Confirm PIN") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { message -> { Text(message) } },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isSaving,
+                onClick = { onSetup(pin, confirmation) },
+            ) {
+                Text(
+                    when {
+                        isSaving -> "Saving..."
+                        enablesKidMode -> "Save and Enable"
+                        else -> "Save PIN"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !isSaving, onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
 }
