@@ -1,18 +1,54 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createServerClient } from '@supabase/ssr'
 import { supabaseAdmin } from '@/lib/supabase-admin'
+import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+async function getAuthenticatedUserId(request: NextRequest) {
+  const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll().map(({ name, value }) => ({ name, value }))
+      },
+    },
+  })
+
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser()
+
+  if (error) {
+    logger.error('Failed to verify Supabase session', { error })
+    return null
+  }
+
+  return user?.id ?? null
+}
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const imageId = params.id
+    const { id: imageId } = await params
 
-    if (!imageId) {
+    if (!imageId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(imageId)) {
       return NextResponse.json(
-        { error: 'Image ID is required' },
+        { error: 'A valid image ID is required' },
         { status: 400 }
+      )
+    }
+
+    const userId = await getAuthenticatedUserId(request)
+
+    if (!userId) {
+      return NextResponse.json(
+        { error: 'Authentication required' },
+        { status: 401 }
       )
     }
 
@@ -28,6 +64,18 @@ export async function GET(
       return NextResponse.json(
         { error: 'Image not found' },
         { status: 404 }
+      )
+    }
+
+    if (image.user_id !== userId) {
+      logger.warn('User attempted to download an image they do not own', {
+        imageId,
+        ownerId: image.user_id,
+        requesterId: userId,
+      })
+      return NextResponse.json(
+        { error: 'You do not have permission to download this image' },
+        { status: 403 }
       )
     }
 
