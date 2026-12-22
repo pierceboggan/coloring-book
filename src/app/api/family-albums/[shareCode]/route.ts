@@ -4,7 +4,9 @@ import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 
 type ImageRow = Database['public']['Tables']['images']['Row']
-type AlbumImageRow = { images: ImageRow }
+type AlbumImage = Pick<ImageRow, 'id' | 'name' | 'coloring_page_url' | 'status' | 'archived_at'>
+type AlbumImageRow = { images: AlbumImage | AlbumImage[] | null }
+type PublicAlbumImage = Pick<AlbumImage, 'id' | 'name' | 'coloring_page_url'>
 import { jsPDF } from 'jspdf'
 
 interface RouteParams {
@@ -32,12 +34,18 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const { data: album, error } = await supabase
       .from('family_albums')
       .select(`
-        *,
+        id,
+        title,
+        description,
+        created_at,
+        cover_image_id,
+        expires_at,
+        comments_enabled,
+        downloads_enabled,
         album_images (
           images (
             id,
             name,
-            original_url,
             coloring_page_url,
             status,
             archived_at
@@ -74,10 +82,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     // Filter only completed images with coloring pages
     const albumImages = (album.album_images ?? []) as AlbumImageRow[]
     const completedImages = albumImages
-      .map(ai => ai.images)
+      .flatMap(({ images }) => (Array.isArray(images) ? images : images ? [images] : []))
       .filter(img => img.status === 'completed' && img.coloring_page_url && !img.archived_at)
-
-    const coverImage = completedImages.find(image => image.id === album.cover_image_id) || null
 
     if (downloadPdf) {
       // Generate and return PDF
@@ -161,6 +167,11 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     } else {
       // Return album data for viewing
+      const publicImages: PublicAlbumImage[] = completedImages.map(
+        ({ id, name, coloring_page_url }) => ({ id, name, coloring_page_url })
+      )
+      const publicCoverImage = publicImages.find(image => image.id === album.cover_image_id) || null
+
       return NextResponse.json({
         success: true,
         album: {
@@ -168,9 +179,9 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           title: album.title,
           description: album.description,
           createdAt: album.created_at,
-          images: completedImages,
-          imageCount: completedImages.length,
-          coverImage,
+          images: publicImages,
+          imageCount: publicImages.length,
+          coverImage: publicCoverImage,
           expiresAt: album.expires_at,
           commentsEnabled: album.comments_enabled,
           downloadsEnabled: album.downloads_enabled
