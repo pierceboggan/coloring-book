@@ -35,6 +35,7 @@ export type PromptRemixModalProps = {
   isOpen: boolean
   onClose: () => void
   imageName: string
+  imageId: string
   imageUrl: string
 }
 

@@ -9,6 +9,7 @@ interface PromptRemixModalProps {
   isOpen: boolean
   onClose: () => void
   imageName: string
+  imageId: string
   imageUrl: string
 }
 
@@ -43,7 +44,7 @@ const presetRemixes = [
   },
 ]
 
-export function PromptRemixModal({ isOpen, onClose, imageName, imageUrl }: PromptRemixModalProps) {
+export function PromptRemixModal({ isOpen, onClose, imageId, imageName, imageUrl }: PromptRemixModalProps) {
   const [customPrompt, setCustomPrompt] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
   const [activePromptId, setActivePromptId] = useState<string | null>(null)
@@ -132,6 +133,7 @@ export function PromptRemixModal({ isOpen, onClose, imageName, imageUrl }: Promp
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          imageId,
           imageUrl,
           remixPrompt: prompt,
         }),
