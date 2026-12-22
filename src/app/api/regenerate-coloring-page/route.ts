@@ -138,11 +138,32 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    let originalColoringPageUrl = imageData.coloring_page_url
+    if (originalColoringPageUrl?.startsWith('coloring-pages/')) {
+      const { data: signedUrl, error: signedUrlError } = await supabaseAdmin.storage
+        .from('coloring-pages')
+        .createSignedUrl(originalColoringPageUrl, 60 * 60)
+
+      if (signedUrlError || !signedUrl?.signedUrl) {
+        logger.error('Failed to sign original coloring page for regeneration', {
+          error: signedUrlError,
+          imageId,
+        })
+        throw new Error('Unable to access the existing coloring page')
+      }
+      originalColoringPageUrl = signedUrl.signedUrl
+    }
+
     logger.info('Regenerating coloring page with feedback', feedback)
 
     // Generate new coloring page with enhanced prompt based on feedback
     const enhancedPrompt = createEnhancedPrompt(feedback)
-    const regeneratedColoringPageUrl = await generateColoringPageWithFeedback(imageData.original_url, enhancedPrompt, provider)
+    const regeneratedColoringPageUrl = await generateColoringPageWithFeedback(
+      imageData.original_url,
+      enhancedPrompt,
+      provider,
+      userId
+    )
 
     logger.info('Saving regeneration data...')
 
@@ -168,7 +189,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       success: true,
       regeneratedColoringPageUrl,
-      originalColoringPageUrl: imageData.coloring_page_url
+      originalColoringPageUrl,
     })
 
   } catch (error) {
@@ -217,8 +238,9 @@ async function generateColoringPageWithFeedback(
   imageUrl: string,
   enhancedPrompt: string,
   provider?: ImageGenerationProvider,
+  ownerId?: string,
 ): Promise<string> {
   // This is similar to the original generateColoringPage function but with custom prompt
   const { generateColoringPageWithCustomPrompt } = await import('@/lib/openai')
-  return await generateColoringPageWithCustomPrompt(imageUrl, enhancedPrompt, { provider })
+  return await generateColoringPageWithCustomPrompt(imageUrl, enhancedPrompt, { provider, ownerId })
 }

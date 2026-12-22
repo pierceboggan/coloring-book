@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
+import { supabaseAdmin } from '@/lib/supabase-admin'
 import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
 
@@ -8,9 +9,9 @@ type AlbumImageRow = { images: ImageRow }
 import { jsPDF } from 'jspdf'
 
 interface RouteParams {
-  params: {
+  params: Promise<{
     shareCode: string
-  }
+  }>
 }
 
 function isExpired(expiresAt: string | null): boolean {
@@ -21,7 +22,7 @@ function isExpired(expiresAt: string | null): boolean {
 }
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
-  const { shareCode } = params
+  const { shareCode } = await params
   const { searchParams } = new URL(request.url)
   const downloadPdf = searchParams.get('download') === 'true'
 
@@ -77,7 +78,26 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       .map(ai => ai.images)
       .filter(img => img.status === 'completed' && img.coloring_page_url && !img.archived_at)
 
-    const coverImage = completedImages.find(image => image.id === album.cover_image_id) || null
+    const resolvedImages = await Promise.all(completedImages.map(async (image) => {
+      if (!image.coloring_page_url?.startsWith('coloring-pages/')) {
+        return image
+      }
+
+      const { data, error: signedUrlError } = await supabaseAdmin.storage
+        .from('coloring-pages')
+        .createSignedUrl(image.coloring_page_url, 60 * 60)
+
+      if (signedUrlError || !data?.signedUrl) {
+        logger.error('Failed to sign coloring page for shared album', {
+          error: signedUrlError,
+          imageId: image.id,
+        })
+        throw new Error('Unable to access an image in this album')
+      }
+
+      return { ...image, coloring_page_url: data.signedUrl }
+    }))
+    const coverImage = resolvedImages.find(image => image.id === album.cover_image_id) || null
 
     if (downloadPdf) {
       // Generate and return PDF
@@ -111,8 +131,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       pdf.text(new Date().toLocaleDateString(), pageWidth / 2, 110, { align: 'center' })
 
       // Add each coloring page
-      for (let i = 0; i < completedImages.length; i++) {
-        const image = completedImages[i]
+      for (let i = 0; i < resolvedImages.length; i++) {
+        const image = resolvedImages[i]
         logger.info(`Adding image ${i + 1}/${completedImages.length}: ${image.name}`)
         
         try {
@@ -168,8 +188,8 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
           title: album.title,
           description: album.description,
           createdAt: album.created_at,
-          images: completedImages,
-          imageCount: completedImages.length,
+          images: resolvedImages,
+          imageCount: resolvedImages.length,
           coverImage,
           expiresAt: album.expires_at,
           commentsEnabled: album.comments_enabled,
@@ -191,7 +211,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 }
 
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
-  const { shareCode } = params
+  const { shareCode } = await params
 
   try {
     const body = await request.json()

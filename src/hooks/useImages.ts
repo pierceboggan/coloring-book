@@ -55,7 +55,45 @@ export function useImages(userId: string | null): UseImagesResult {
 
       const userImages = (data || []) as UserImage[]
       const nonArchivedImages = userImages.filter(img => !img.archived_at)
-      setImages(nonArchivedImages)
+      const privatePageImages = nonArchivedImages.filter(
+        (img) => img.coloring_page_url?.startsWith('coloring-pages/')
+      )
+
+      if (privatePageImages.length === 0) {
+        setImages(nonArchivedImages)
+        return
+      }
+
+      const imageIds = privatePageImages.map((img) => img.id)
+      const urlChunks = await Promise.all(
+        Array.from({ length: Math.ceil(imageIds.length / 100) }, async (_, index) => {
+          const signedUrlResponse = await fetch('/api/images/signed-urls', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageIds: imageIds.slice(index * 100, (index + 1) * 100) }),
+          })
+
+          if (!signedUrlResponse.ok) {
+            throw new Error(`Failed to create coloring-page URLs: ${signedUrlResponse.status}`)
+          }
+
+          const { urls } = await signedUrlResponse.json() as { urls: Record<string, string> }
+          return urls
+        })
+      )
+      const urls = Object.assign({}, ...urlChunks)
+      setImages(nonArchivedImages.map((img) => {
+        if (!img.coloring_page_url?.startsWith('coloring-pages/')) {
+          return img
+        }
+
+        const signedUrl = urls[img.id]
+        if (!signedUrl) {
+          throw new Error(`No signed URL returned for image ${img.id}`)
+        }
+
+        return { ...img, coloring_page_url: signedUrl }
+      }))
     } catch (error) {
       logger.error('Failed to fetch images', error)
     } finally {

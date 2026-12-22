@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateColoringPage, ImageGenerationProvider, isImageGenerationProvider } from '@/lib/openai'
+import { generateColoringPageDetailed, ImageGenerationProvider, isImageGenerationProvider } from '@/lib/openai'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 import * as Sentry from '@sentry/nextjs'
@@ -59,7 +59,15 @@ export async function POST(request: NextRequest) {
         authenticatedUserId = user.id
 
         logger.debug('Parsing request body')
-        body = await request.json()
+        try {
+          body = await request.json()
+        } catch (error) {
+          logger.warn('Request body must be valid JSON', { error })
+          return NextResponse.json(
+            { error: 'Request body must be valid JSON' },
+            { status: 400 }
+          )
+        }
         logger.debug('Request body parsed', { body })
 
         const imageId = body?.imageId
@@ -127,8 +135,13 @@ export async function POST(request: NextRequest) {
         }
 
         logger.info('About to call generateColoringPage', { url: effectiveImageUrl, age: clampedAge })
-        const coloringPageUrl = await generateColoringPage(effectiveImageUrl, { age: clampedAge, provider })
-        logger.info('generateColoringPage completed', { resultPreview: coloringPageUrl.substring(0, 50) + '...' })
+        const generatedPage = await generateColoringPageDetailed(effectiveImageUrl, {
+          age: clampedAge,
+          provider,
+          ownerId: authenticatedUserId,
+        })
+        const coloringPageUrl = generatedPage.publicUrl
+        logger.info('generateColoringPage completed', { storagePath: generatedPage.storagePath })
 
         if (!coloringPageUrl) {
           logger.error('generateColoringPage returned null/undefined')
@@ -138,7 +151,7 @@ export async function POST(request: NextRequest) {
         logger.debug('Updating database with result')
 
         const updatePayload = {
-          coloring_page_url: coloringPageUrl,
+          coloring_page_url: generatedPage.storagePath,
           status: 'completed' as const,
           updated_at: new Date().toISOString(),
         }

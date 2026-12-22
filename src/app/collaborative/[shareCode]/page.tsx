@@ -52,14 +52,7 @@ export default function CollaborativeJoinPage() {
         const sess = data.session
         setSession(sess)
 
-        // Load the image details
-        const { data: imgData } = await supabase
-          .from('images')
-          .select('*')
-          .eq('id', sess.image_id)
-          .single()
-
-        setImage(imgData)
+        setImage(data.image)
       } catch (e) {
         logger.error('Failed to load session', e)
         setError('Failed to load session')

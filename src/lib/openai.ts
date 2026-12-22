@@ -1,4 +1,5 @@
 import OpenAI from 'openai'
+import { randomUUID } from 'node:crypto'
 import { logger } from './logger'
 
 export type ImageDetailLevel = 'low' | 'auto' | 'high'
@@ -29,6 +30,7 @@ export interface ImageGenerationResult {
 export interface ColoringPageOptions {
   age?: number
   provider?: ImageGenerationProvider
+  ownerId?: string
 }
 
 interface PromptConfig {
@@ -39,6 +41,7 @@ interface PromptConfig {
 interface GenerationOptions {
   detail?: ImageDetailLevel
   provider?: ImageGenerationProvider
+  ownerId?: string
 }
 
 interface ProviderGenerationResult {
@@ -94,6 +97,10 @@ function getConfiguredCost(provider: ImageGenerationProvider): number | undefine
     return configuredOpenAICost
   }
   return configuredGeminiCost
+}
+
+export function createColoringPageStoragePath(ownerId?: string): string {
+  return `coloring-pages/${ownerId ?? 'ephemeral'}/coloring-page-${randomUUID()}.png`
 }
 
 function resolveProvider(provider?: ImageGenerationProvider): ImageGenerationProvider {
@@ -192,6 +199,7 @@ export async function generateColoringPageDetailed(imageUrl: string, options: Co
   return generateColoringPageWithCustomPromptDetailed(imageUrl, prompt, {
     detail: detailLevel,
     provider: options.provider,
+    ownerId: options.ownerId,
   })
 }
 
@@ -248,7 +256,7 @@ export async function generateColoringPageWithCustomPromptDetailed(
       throw new Error('Generated image data is empty')
     }
 
-    const { supabase } = await import('./supabase')
+    const { supabaseAdmin } = await import('./supabase-admin')
     const { addWatermark } = await import('./imageProcessor')
 
     let buffer: Buffer = Buffer.from(providerResult.base64, 'base64')
@@ -257,12 +265,11 @@ export async function generateColoringPageWithCustomPromptDetailed(
     logger.debug('Adding watermark to coloring page')
     buffer = await addWatermark(buffer)
 
-    const fileName = `coloring-page-${provider}-${Date.now()}.png`
-    const filePath = `coloring-pages/${fileName}`
+    const filePath = createColoringPageStoragePath(options.ownerId)
 
     logger.debug('Uploading coloring page to Supabase storage', { filePath })
-    const { error: uploadError } = await supabase.storage
-      .from('images')
+    const { error: uploadError } = await supabaseAdmin.storage
+      .from('coloring-pages')
       .upload(filePath, buffer, {
         contentType: 'image/png',
       })
@@ -272,11 +279,18 @@ export async function generateColoringPageWithCustomPromptDetailed(
       throw new Error(`Storage upload failed: ${uploadError.message}`)
     }
 
-    const { data: { publicUrl } } = supabase.storage
-      .from('images')
-      .getPublicUrl(filePath)
+    const { data: signedUrlData, error: signedUrlError } = await supabaseAdmin.storage
+      .from('coloring-pages')
+      .createSignedUrl(filePath, 60 * 60)
 
-    logger.info('Coloring page uploaded successfully', { publicUrl, provider })
+    if (signedUrlError || !signedUrlData?.signedUrl) {
+      logger.error('Failed to create a signed URL for coloring page', { error: signedUrlError, filePath })
+      throw new Error(`Storage signed URL creation failed: ${signedUrlError?.message ?? 'No URL returned'}`)
+    }
+
+    const publicUrl = signedUrlData.signedUrl
+
+    logger.info('Coloring page uploaded successfully', { storagePath: filePath, provider })
 
     const metadata: ImageGenerationMetadata = {
       provider,
