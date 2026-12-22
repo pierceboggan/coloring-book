@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import { logger } from '@/lib/logger'
 
-function extractStoragePath(url: string | null): string | null {
+const STORAGE_BUCKET = 'images'
+const PHOTOBOOK_STORAGE_BUCKET = 'photobooks'
+const PHOTOBOOK_STORAGE_PATH_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/i
+
+function extractStoragePath(url: string | null, expectedBucket = STORAGE_BUCKET): string | null {
   if (!url) {
     return null
   }
@@ -10,16 +15,29 @@ function extractStoragePath(url: string | null): string | null {
   try {
     const parsedUrl = new URL(url)
     const pathSegments = parsedUrl.pathname.split('/').filter(Boolean)
+    const storageOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL
+      ? new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin
+      : null
+    const objectIndex = pathSegments.indexOf('object')
+    const objectType = pathSegments[objectIndex + 1]
+    const bucket = pathSegments[objectIndex + 2]
 
-    const publicIndex = pathSegments.findIndex((segment) => segment === 'public')
-    if (publicIndex === -1 || publicIndex === pathSegments.length - 1) {
+    if (
+      objectIndex === -1 ||
+      parsedUrl.origin !== storageOrigin ||
+      pathSegments.slice(0, objectIndex).join('/') !== 'storage/v1' ||
+      !objectType ||
+      !['public', 'sign', 'authenticated'].includes(objectType) ||
+      bucket !== expectedBucket ||
+      objectIndex + 3 >= pathSegments.length
+    ) {
       return null
     }
 
-    const objectPath = pathSegments.slice(publicIndex + 2).join('/')
+    const objectPath = decodeURIComponent(pathSegments.slice(objectIndex + 3).join('/'))
     return objectPath || null
   } catch (error) {
-    logger.error('Failed to parse storage path from URL', { url, error })
+    logger.warn('Skipping invalid storage URL during account deletion', { error })
     return null
   }
 }
@@ -54,7 +72,7 @@ export async function DELETE(request: NextRequest) {
 
     const { data: userImages, error: fetchImagesError } = await supabaseAdmin
       .from('images')
-      .select('id, original_url, coloring_page_url')
+      .select('id, original_url, coloring_page_url, variant_urls')
       .eq('user_id', userId)
 
     if (fetchImagesError) {
@@ -62,18 +80,85 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Unable to fetch user assets' }, { status: 500 })
     }
 
-    const storagePaths = Array.from(
-      new Set(
-        (userImages ?? [])
-          .flatMap((image) => [extractStoragePath(image.original_url), extractStoragePath(image.coloring_page_url)])
-          .filter((path): path is string => Boolean(path))
-      )
-    )
+    const { data: regenerations, error: fetchRegenerationsError } = await supabaseAdmin
+      .from('image_regenerations')
+      .select('original_coloring_page_url, regenerated_coloring_page_url')
+      .eq('user_id', userId)
+
+    if (fetchRegenerationsError) {
+      logger.error('Failed to fetch user image variants before deletion', { error: fetchRegenerationsError, userId })
+      return NextResponse.json({ error: 'Unable to fetch user assets' }, { status: 500 })
+    }
+
+    const { data: photobookJobs, error: fetchPhotobookJobsError } = await supabaseAdmin
+      .from('photobook_jobs')
+      .select('pdf_path, pdf_url')
+      .eq('user_id', userId)
+
+    if (fetchPhotobookJobsError) {
+      logger.error('Failed to fetch user photobook jobs before deletion', { error: fetchPhotobookJobsError, userId })
+      return NextResponse.json({ error: 'Unable to fetch user assets' }, { status: 500 })
+    }
+
+    const { data: photobooks, error: fetchPhotobooksError } = await supabaseAdmin
+      .from('photobooks')
+      .select('pdf_url')
+      .eq('user_id', userId)
+
+    if (fetchPhotobooksError) {
+      logger.error('Failed to fetch user photobooks before deletion', { error: fetchPhotobooksError, userId })
+      return NextResponse.json({ error: 'Unable to fetch user assets' }, { status: 500 })
+    }
+
+    const storagePaths = Array.from(new Set([
+      ...(userImages ?? []).flatMap((image) => [
+        extractStoragePath(image.original_url),
+        extractStoragePath(image.coloring_page_url),
+        ...(image.variant_urls ?? []).map(extractStoragePath),
+      ]),
+      ...(regenerations ?? []).flatMap((regeneration) => [
+        extractStoragePath(regeneration.original_coloring_page_url),
+        extractStoragePath(regeneration.regenerated_coloring_page_url),
+      ]),
+      ...(photobookJobs ?? []).flatMap((job) => [
+        job.pdf_path?.startsWith(`photobooks/photobook-${userId}-`) &&
+        job.pdf_path.split('/').length === 2 &&
+        job.pdf_path.endsWith('.pdf') &&
+        !job.pdf_path.split('/').includes('..')
+          ? job.pdf_path
+          : null,
+        extractStoragePath(job.pdf_url),
+      ]),
+      ...(photobooks ?? []).map((photobook) => extractStoragePath(photobook.pdf_url)),
+    ].filter((path): path is string => Boolean(path))))
+
+    const photobookStoragePaths = Array.from(new Set([
+      ...(photobookJobs ?? []).flatMap((job) => [
+        job.pdf_path && PHOTOBOOK_STORAGE_PATH_PATTERN.test(job.pdf_path) ? job.pdf_path : null,
+        extractStoragePath(job.pdf_url, PHOTOBOOK_STORAGE_BUCKET),
+      ]),
+      ...(photobooks ?? []).flatMap((photobook) => [
+        photobook.pdf_url && PHOTOBOOK_STORAGE_PATH_PATTERN.test(photobook.pdf_url)
+          ? photobook.pdf_url
+          : null,
+        extractStoragePath(photobook.pdf_url, PHOTOBOOK_STORAGE_BUCKET),
+      ]),
+    ].filter((path): path is string => Boolean(path))))
 
     if (storagePaths.length > 0) {
-      const { error: storageRemoveError } = await supabaseAdmin.storage.from('images').remove(storagePaths)
+      const { error: storageRemoveError } = await supabaseAdmin.storage.from(STORAGE_BUCKET).remove(storagePaths)
       if (storageRemoveError) {
         logger.error('Failed to remove storage assets during account deletion', { error: storageRemoveError, userId })
+        return NextResponse.json({ error: 'Unable to remove stored images' }, { status: 500 })
+      }
+    }
+
+    if (photobookStoragePaths.length > 0) {
+      const { error: storageRemoveError } = await supabaseAdmin.storage
+        .from(PHOTOBOOK_STORAGE_BUCKET)
+        .remove(photobookStoragePaths)
+      if (storageRemoveError) {
+        logger.error('Failed to remove photobook assets during account deletion', { error: storageRemoveError, userId })
         return NextResponse.json({ error: 'Unable to remove stored images' }, { status: 500 })
       }
     }
