@@ -40,7 +40,7 @@ export default function Dashboard() {
     renamingImageId,
     applyVariantAsPrimary,
     downloadColoringPage,
-  } = useImageActions({ userId, setImages, refetch })
+  } = useImageActions({ setImages, refetch })
   const { collabSession, startCollaborativeSession, endCollaborativeSession } = useCollaborativeSession()
 
   const [showPhotobookCreator, setShowPhotobookCreator] = useState(false)
