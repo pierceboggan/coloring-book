@@ -25,6 +25,11 @@ CREATE TABLE images (
 -- Create storage bucket for images
 INSERT INTO storage.buckets (id, name, public) VALUES ('images', 'images', true);
 
+-- Store photobooks in a private bucket; downloads are authorized by the API
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('photobooks', 'photobooks', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
+
 -- Set up RLS policies
 ALTER TABLE images ENABLE ROW LEVEL SECURITY;
 

@@ -4,9 +4,16 @@ import * as Sentry from '@sentry/nextjs'
 import { supabaseAdmin } from '@/lib/supabase-admin'
 import type { Database } from '@/lib/supabase'
 import { logger } from '@/lib/logger'
+import {
+  isPhotobookStoragePath,
+  PHOTOBOOK_SIGNED_URL_TTL_SECONDS,
+  PHOTOBOOK_STORAGE_BUCKET,
+} from '@/lib/photobook/storage'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+const JOB_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 async function getAuthenticatedUserId(request: NextRequest) {
   const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
@@ -30,7 +37,10 @@ async function getAuthenticatedUserId(request: NextRequest) {
   return user?.id ?? null
 }
 
-export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
   return Sentry.startSpan(
     {
       op: 'photobook.job_status',
@@ -38,11 +48,11 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     },
     async (span) => {
       try {
-        const jobId = params.id
+        const { id: jobId } = await params
 
-        if (!jobId) {
+        if (!JOB_ID_PATTERN.test(jobId)) {
           span.setStatus({ code: 2, message: 'invalid_argument' })
-          return NextResponse.json({ error: 'Job ID required' }, { status: 400 })
+          return NextResponse.json({ error: 'Invalid job ID' }, { status: 400 })
         }
 
         const userId = await getAuthenticatedUserId(request)
@@ -72,13 +82,32 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
           return NextResponse.json({ error: 'Photobook job not found' }, { status: 404 })
         }
 
+        let downloadUrl: string | null = null
+        if (job.status === 'completed') {
+          if (!job.pdf_path || !isPhotobookStoragePath(job.pdf_path)) {
+            throw new Error('Completed photobook job has an invalid storage path')
+          }
+
+          const { data, error: signedUrlError } = await supabaseAdmin.storage
+            .from(PHOTOBOOK_STORAGE_BUCKET)
+            .createSignedUrl(job.pdf_path, PHOTOBOOK_SIGNED_URL_TTL_SECONDS)
+
+          if (signedUrlError) {
+            throw signedUrlError
+          }
+          if (!data?.signedUrl) {
+            throw new Error('Failed to create photobook download URL')
+          }
+          downloadUrl = data.signedUrl
+        }
+
         return NextResponse.json({
           id: job.id,
           status: job.status,
           title: job.title,
           processedCount: job.processed_count ?? 0,
           totalCount: job.total_count ?? 0,
-          downloadUrl: job.pdf_url,
+          downloadUrl,
           error: job.error_message,
           createdAt: job.created_at,
           startedAt: job.started_at,
@@ -86,7 +115,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         })
       } catch (error) {
         span.setStatus({ code: 2, message: 'internal_error' })
-        logger.error('Error fetching photobook job status', { error, jobId: params.id })
+        logger.error('Error fetching photobook job status', { error })
         Sentry.captureException(error)
         return NextResponse.json(
           {
