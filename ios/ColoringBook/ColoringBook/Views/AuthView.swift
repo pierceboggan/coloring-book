@@ -60,6 +60,7 @@ struct AuthView: View {
                                     .textFieldStyle(CustomTextFieldStyle())
                                     .textInputAutocapitalization(.never)
                                     .keyboardType(.emailAddress)
+                                    .accessibilityLabel("Email")
                             }
 
                             // Password field
