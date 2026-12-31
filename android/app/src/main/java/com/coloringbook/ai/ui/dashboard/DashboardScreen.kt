@@ -178,7 +178,7 @@ private fun ImageCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Palette,
-                                contentDescription = "Color",
+                                contentDescription = "Color ${image.name}",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -192,7 +192,7 @@ private fun ImageCard(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete",
+                            contentDescription = "Delete ${image.name}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp),
                         )
