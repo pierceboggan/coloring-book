@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AACC00000000000000000001 /* ColoringCanvasTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AACC00000000000000000002 /* ColoringCanvasTests.swift */; };
 		05385031C85AD72A9B9E6E63 /* AppStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF2BB6B83E8548F990B2FDA6 /* AppStateTests.swift */; };
 		0A5FE3AE5F2184CFE73813F6 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D5365555A24E4602D81955F /* SettingsView.swift */; };
 		12495C46E5578B84584298AB /* ColoringBookApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A366D4D711DC3C105658123 /* ColoringBookApp.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		AACC00000000000000000002 /* ColoringCanvasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColoringCanvasTests.swift; sourceTree = "<group>"; };
 		1123FCD37029120F80EE9234 /* ColoringBook.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ColoringBook.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		212D9F80AA1BC042E7CC1639 /* SupabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseService.swift; sourceTree = "<group>"; };
 		2385F3E3C455654AA892AD23 /* OpenAIService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAIService.swift; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 				DF2BB6B83E8548F990B2FDA6 /* AppStateTests.swift */,
 				EAA3B8B0402F6BCAD1BAEFB4 /* ColorHexTests.swift */,
 				83ACFFE0F9F2C41E3644F756 /* ColoringImageTests.swift */,
+				AACC00000000000000000002 /* ColoringCanvasTests.swift */,
 				73C3EC46C68398A98BD6C2D7 /* KidModePageTests.swift */,
 			);
 			path = ColoringBookTests;
@@ -354,6 +357,7 @@
 				05385031C85AD72A9B9E6E63 /* AppStateTests.swift in Sources */,
 				43CBD227A177A01D88176A12 /* ColorHexTests.swift in Sources */,
 				7264BA3323E1BFB1A92C792E /* ColoringImageTests.swift in Sources */,
+				AACC00000000000000000001 /* ColoringCanvasTests.swift in Sources */,
 				97857B5BF10AC82F63B46046 /* KidModePageTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

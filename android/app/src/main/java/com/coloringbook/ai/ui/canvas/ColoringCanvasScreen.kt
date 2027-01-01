@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,6 +30,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -38,6 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,15 +53,26 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntSize
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
 import com.coloringbook.ai.ui.theme.canvasColors
@@ -66,6 +85,10 @@ private val ToolbarBorder = Color(0xFFFF6F91)
 private val CanvasBorder = Color(0xFFA0E7E5)
 private val HeaderPink = Color(0xFFFF6F91)
 private val AccentTeal = Color(0xFF1DB9B3)
+private val CanvasColorNames = listOf(
+    "Black", "Red", "Orange", "Yellow", "Green", "Teal",
+    "Blue", "Indigo", "Purple", "Pink", "Brown",
+)
 
 @Composable
 fun ColoringCanvasScreen(
@@ -78,6 +101,52 @@ fun ColoringCanvasScreen(
     val strokeWidth by viewModel.strokeWidth.collectAsState()
     val canUndo by viewModel.canUndo.collectAsState()
     val canRedo by viewModel.canRedo.collectAsState()
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var showStrokeControls by rememberSaveable { mutableStateOf(false) }
+    var startX by rememberSaveable { mutableStateOf(25f) }
+    var startY by rememberSaveable { mutableStateOf(50f) }
+    var endX by rememberSaveable { mutableStateOf(75f) }
+    var endY by rememberSaveable { mutableStateOf(50f) }
+    var strokeStatus by rememberSaveable { mutableStateOf("") }
+
+    if (showStrokeControls) {
+        AlertDialog(
+            onDismissRequest = { showStrokeControls = false },
+            title = { Text("Draw without dragging") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Choose start and end positions, then draw a straight stroke using your current brush. Horizontal runs left to right; vertical runs top to bottom. Positions are percentages of the canvas.")
+                    StrokePositionSlider("Start horizontal", startX) { startX = it }
+                    StrokePositionSlider("Start vertical", startY) { startY = it }
+                    StrokePositionSlider("End horizontal", endX) { endX = it }
+                    StrokePositionSlider("End vertical", endY) { endY = it }
+                    TextButton(
+                        enabled = canvasSize.width > 0 && canvasSize.height > 0,
+                        onClick = {
+                            viewModel.addAccessibleStroke(
+                                Offset(startX / 100f, startY / 100f),
+                                Offset(endX / 100f, endY / 100f),
+                                canvasSize,
+                            )
+                            strokeStatus = "Stroke drawn from ${startX.toInt()}, ${startY.toInt()} percent to ${endX.toInt()}, ${endY.toInt()} percent."
+                        },
+                    ) { Text("Draw stroke") }
+                    TextButton(enabled = canUndo, onClick = {
+                        viewModel.undo()
+                        strokeStatus = "Last stroke undone."
+                    }) { Text("Undo last stroke") }
+                    TextButton(onClick = {
+                        viewModel.clearCanvas()
+                        strokeStatus = "Canvas cleared."
+                    }) { Text("Clear canvas") }
+                    Text(strokeStatus, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showStrokeControls = false }) { Text("Done") }
+            },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -154,7 +223,7 @@ fun ColoringCanvasScreen(
                 coloringPageUrl?.let { url ->
                     AsyncImage(
                         model = url,
-                        contentDescription = "Coloring page",
+                        contentDescription = null,
                         modifier = Modifier.fillMaxSize().padding(4.dp),
                         contentScale = ContentScale.Fit,
                     )
@@ -163,6 +232,11 @@ fun ColoringCanvasScreen(
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .onSizeChanged { canvasSize = it }
+                        .semantics {
+                            contentDescription = "Drawing canvas. Use Draw without dragging to create strokes with accessible controls."
+                            stateDescription = "${paths.size} strokes"
+                        }
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset -> viewModel.onDrawStart(offset) },
@@ -170,6 +244,7 @@ fun ColoringCanvasScreen(
                                     viewModel.onDrawMove(change.position)
                                 },
                                 onDragEnd = { viewModel.onDrawEnd() },
+                                onDragCancel = { viewModel.onDrawEnd() },
                             )
                         },
                 ) {
@@ -187,6 +262,7 @@ fun ColoringCanvasScreen(
                                         (prev.x + curr.x) / 2f, (prev.y + curr.y) / 2f,
                                     )
                                 }
+                                lineTo(drawingPath.points.last().x, drawingPath.points.last().y)
                             }
                             drawPath(
                                 path = path,
@@ -201,6 +277,11 @@ fun ColoringCanvasScreen(
                     }
                 }
             }
+
+            TextButton(
+                onClick = { showStrokeControls = true },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) { Text("Draw without dragging") }
 
             // ── Tool Palette ──
             Column(
@@ -221,6 +302,7 @@ fun ColoringCanvasScreen(
                     items(canvasColors) { color ->
                         ColorSwatch(
                             color = color,
+                            name = CanvasColorNames[canvasColors.indexOf(color)],
                             isSelected = color == currentColor,
                             onClick = { viewModel.setColor(color) },
                         )
@@ -246,7 +328,10 @@ fun ColoringCanvasScreen(
                         value = strokeWidth,
                         onValueChange = { viewModel.setStrokeWidth(it) },
                         valueRange = 2f..30f,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).semantics {
+                            contentDescription = "Brush size"
+                            stateDescription = "${strokeWidth.toInt()} pixels"
+                        },
                         colors = SliderDefaults.colors(
                             thumbColor = AccentTeal,
                             activeTrackColor = AccentTeal,
@@ -271,8 +356,24 @@ fun ColoringCanvasScreen(
 }
 
 @Composable
+private fun StrokePositionSlider(label: String, value: Float, onValueChange: (Float) -> Unit) {
+    Text("$label: ${value.toInt()}%")
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = 0f..100f,
+        steps = 99,
+        modifier = Modifier.semantics {
+            contentDescription = label
+            stateDescription = "${value.toInt()} percent"
+        },
+    )
+}
+
+@Composable
 private fun ColorSwatch(
     color: Color,
+    name: String,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -291,6 +392,11 @@ private fun ColorSwatch(
                 color = borderColor,
                 shape = CircleShape,
             )
+            .semantics {
+                contentDescription = "$name brush"
+                role = Role.Button
+                selected = isSelected
+            }
             .clickable(onClick = onClick),
     )
 }

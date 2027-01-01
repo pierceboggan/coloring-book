@@ -2,6 +2,7 @@ package com.coloringbook.ai.ui.canvas
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.SavedStateHandle
 import com.coloringbook.ai.MainDispatcherRule
 import com.coloringbook.ai.data.model.ColoringImage
@@ -160,5 +161,35 @@ class ColoringCanvasViewModelTest {
         vm.onDrawMove(Offset(5f, 5f))
         assertEquals(1, vm.paths.value.size)
         assertFalse(vm.canUndo.value)
+    }
+
+    @Test
+    fun `accessible stroke maps positions and supports undo redo and clear`() {
+        val vm = newViewModel()
+        vm.setColor(Color.Red)
+        vm.setStrokeWidth(12f)
+        vm.addAccessibleStroke(Offset(0.25f, 0f), Offset(1f, 0.5f), IntSize(201, 101))
+        val stroke = vm.paths.value.single()
+        assertEquals(listOf(Offset(50f, 0f), Offset(200f, 50f)), stroke.points)
+        assertEquals(Color.Red, stroke.color)
+        assertEquals(12f, stroke.strokeWidth)
+        vm.undo()
+        assertTrue(vm.paths.value.isEmpty())
+        vm.redo()
+        assertEquals(listOf(stroke), vm.paths.value)
+        vm.clearCanvas()
+        assertTrue(vm.paths.value.isEmpty())
+        vm.undo()
+        assertEquals(listOf(stroke), vm.paths.value)
+    }
+
+    @Test
+    fun `accessible stroke requires measured canvas and clamps positions`() {
+        val vm = newViewModel()
+        vm.addAccessibleStroke(Offset.Zero, Offset(1f, 1f), IntSize.Zero)
+        assertTrue(vm.paths.value.isEmpty())
+        assertFalse(vm.canUndo.value)
+        vm.addAccessibleStroke(Offset(-1f, -1f), Offset(2f, 2f), IntSize(201, 101))
+        assertEquals(listOf(Offset.Zero, Offset(200f, 100f)), vm.paths.value.single().points)
     }
 }
