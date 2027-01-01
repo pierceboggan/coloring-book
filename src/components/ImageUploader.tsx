@@ -1,26 +1,48 @@
 'use client'
 
-import { useState, useRef, useMemo } from 'react'
-import { Upload, Image as ImageIcon, Loader2, Sparkles } from 'lucide-react'
+import { useState, useRef, useMemo, useEffect } from 'react'
+import { Upload, Image as ImageIcon, Loader2, Sparkles, RotateCcw, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/contexts/AuthContext'
 import * as Sentry from '@sentry/nextjs'
 import { VARIANT_THEMES } from '@/lib/variants'
 import { logger } from '@/lib/logger'
-
-type UploadStatus = 'idle' | 'uploading' | 'processing' | 'completed' | 'error'
-
-interface UploadedImage {
-  id: string
-  name: string
-  originalUrl: string
-  coloringPageUrl?: string
-}
+import {
+  canCancelItem,
+  canRemoveItem,
+  canRetryItem,
+  describeFailures,
+  describeSummary,
+  isFailedStatus,
+  selectItemsToStart,
+  summarizeQueue,
+  type QueueItemStatus,
+  type UploadQueueItem,
+} from '@/lib/uploadQueue'
 
 interface ImageUploaderProps {
   onUploadComplete?: () => void
 }
 
+// Leaves the success message visible briefly before the parent reacts (e.g. closes the modal).
+const COMPLETION_CALLBACK_DELAY_MS = 2000
+
+const ITEM_STATUS_LABELS: Record<QueueItemStatus, string> = {
+  queued: 'Queued',
+  uploading: 'Uploading…',
+  generating: 'Creating coloring page…',
+  completed: 'Ready',
+  upload_error: 'Upload failed',
+  generation_error: 'Generation failed',
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
+    return err.message
+  }
+  return fallback
+}
 const MIN_AGE = 2
 const MAX_AGE = 10
 
@@ -41,19 +63,52 @@ function describeAgeStyle(age: number): string {
 }
 
 export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) {
-  const [status, setStatus] = useState<UploadStatus>('idle')
-  const [, setUploadedImages] = useState<UploadedImage[]>([])
+  const [items, setItems] = useState<UploadQueueItem[]>([])
+  const itemsRef = useRef<UploadQueueItem[]>([])
+  const cancelledIdsRef = useRef(new Set<string>())
+  const itemCounterRef = useRef(0)
+  const batchAgeRef = useRef(4)
   const [error, setError] = useState<string>('')
-  const [processingCount, setProcessingCount] = useState(0)
-  const [completedCount, setCompletedCount] = useState(0)
-  const processingTargetRef = useRef(0)
   const [targetAge, setTargetAge] = useState<number>(4)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const onUploadCompleteRef = useRef(onUploadComplete)
   const { user } = useAuth()
   const promptIdeas = useMemo(
     () => VARIANT_THEMES.filter(theme => theme.packType !== 'community').slice(0, 4),
     []
   )
+
+  const summary = useMemo(() => summarizeQueue(items), [items])
+  const status = summary.status
+  const failureMessage = useMemo(() => describeFailures(items), [items])
+
+  useEffect(() => {
+    onUploadCompleteRef.current = onUploadComplete
+  }, [onUploadComplete])
+
+  // Only notify the parent once every file has a finished coloring page; with failures the
+  // user stays on the queue to retry, and can finish manually.
+  useEffect(() => {
+    if (status !== 'completed') return
+    const timer = setTimeout(() => {
+      onUploadCompleteRef.current?.()
+    }, COMPLETION_CALLBACK_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [status])
+
+  const commitItems = (next: UploadQueueItem[]) => {
+    itemsRef.current = next
+    setItems(next)
+  }
+
+  const getItem = (id: string) => itemsRef.current.find(item => item.id === id)
+
+  const updateItem = (id: string, patch: Partial<UploadQueueItem>) => {
+    if (!getItem(id)) return
+    commitItems(itemsRef.current.map(item => (item.id === id ? { ...item, ...patch } : item)))
+  }
+
+  const isCancelled = (id: string) => cancelledIdsRef.current.has(id)
 
   const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
     return Sentry.startSpan(
@@ -94,167 +149,215 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
 
         logger.info(`Uploading ${validFiles.length} images...`)
         setError('')
-        await uploadMultipleImages(validFiles, targetAge)
+        startBatch(validFiles, targetAge)
       }
     )
   }
 
-  const uploadMultipleImages = async (files: File[], age: number) => {
-    setStatus('uploading')
-    setProcessingCount(files.length)
-    processingTargetRef.current = files.length
-    setCompletedCount(0)
+  const startBatch = (files: File[], age: number) => {
+    batchAgeRef.current = age
+    cancelledIdsRef.current.clear()
+    commitItems(
+      files.map(file => ({
+        id: `upload-${++itemCounterRef.current}`,
+        file,
+        name: file.name,
+        status: 'queued' as const,
+      }))
+    )
+    pumpQueue()
+  }
 
-    const uploadPromises = files.map(file => uploadSingleImage(file, age))
-
-    const results = await Promise.allSettled(uploadPromises)
-
-    const failedUploads = results
-      .map((result, index) => ({ result, index }))
-      .filter(({ result }) => result.status === 'rejected')
-
-    const successfulUploads = results.length - failedUploads.length
-
-    if (failedUploads.length > 0) {
-      failedUploads.forEach(({ result }) => {
-        if (result.status === 'rejected') {
-          Sentry.captureException(result.reason)
-        }
-      })
-
-      const failedFileNames = failedUploads
-        .map(({ index }) => files[index]?.name)
-        .filter(Boolean)
-        .join(', ')
-
-      setError(
-        failedUploads.length === 1
-          ? `We couldn't upload ${failedFileNames}. Please try again.`
-          : `We couldn't upload these files: ${failedFileNames}. Please try again.`
-      )
+  const pumpQueue = () => {
+    for (const item of selectItemsToStart(itemsRef.current)) {
+      updateItem(item.id, { status: 'uploading', error: undefined })
+      void processItem(item.id)
     }
+  }
 
-    setProcessingCount(successfulUploads)
-    processingTargetRef.current = successfulUploads
+  const processItem = async (id: string) => {
+    const item = getItem(id)
+    if (!item) return
 
-    if (successfulUploads === 0) {
-      setStatus('error')
+    let uploaded: { imageId: string; publicUrl: string } | null
+    try {
+      uploaded = await uploadFile(id, item.file)
+    } catch (err) {
+      logger.error(`Upload error for ${item.name}`, err)
+      if (!isCancelled(id)) {
+        Sentry.captureException(err)
+        updateItem(id, { status: 'upload_error', error: errorMessage(err, 'Upload failed') })
+      }
+      pumpQueue()
       return
     }
 
-    setStatus(failedUploads.length > 0 ? 'processing' : 'completed')
+    if (!uploaded) {
+      pumpQueue()
+      return
+    }
 
-    // Call completion callback after a short delay
-    setTimeout(() => {
-      onUploadComplete?.()
-    }, 2000)
+    updateItem(id, {
+      status: 'generating',
+      imageId: uploaded.imageId,
+      originalUrl: uploaded.publicUrl,
+    })
+    pumpQueue()
+    await runGeneration(id)
   }
 
-  const uploadSingleImage = async (file: File, age: number): Promise<void> => {
-    try {
-      logger.info(`Uploading ${file.name}...`)
+  /** Uploads to storage and creates the image record. Returns null if cancelled mid-flight. */
+  const uploadFile = async (id: string, file: File) => {
+    logger.info(`Uploading ${file.name}...`)
 
-      const fileExt = file.name.split('.').pop()
-      const fileName = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}.${fileExt}`
-      const filePath = `uploads/${fileName}`
+    const fileExt = file.name.split('.').pop()
+    const fileName = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}.${fileExt}`
+    const filePath = `uploads/${fileName}`
 
-      const { error: uploadError } = await supabase.storage
-        .from('images')
-        .upload(filePath, file)
+    const { error: uploadError } = await supabase.storage
+      .from('images')
+      .upload(filePath, file)
 
-      if (uploadError) throw uploadError
+    if (uploadError) throw uploadError
 
-      const { data: { publicUrl } } = supabase.storage
-        .from('images')
-        .getPublicUrl(filePath)
+    if (isCancelled(id)) {
+      await supabase.storage.from('images').remove([filePath])
+      logger.info(`Cancelled upload of ${file.name}`)
+      return null
+    }
 
-      const imageData = {
+    const { data: { publicUrl } } = supabase.storage
+      .from('images')
+      .getPublicUrl(filePath)
+
+    const { data: dbData, error: dbError } = await supabase
+      .from('images')
+      .insert({
         name: file.name,
         original_url: publicUrl,
         user_id: user?.id || 'anonymous',
-        status: 'processing' as const
-      }
-
-      const { data: dbData, error: dbError } = await supabase
-        .from('images')
-        .insert(imageData)
-        .select()
-        .single()
-
-      if (dbError) throw dbError
-
-      const uploadedImage: UploadedImage = {
-        id: dbData.id,
-        name: dbData.name,
-        originalUrl: dbData.original_url
-      }
-
-      setUploadedImages(prev => [...prev, uploadedImage])
-
-      // Generate coloring page in background
-      requestColoringPageGeneration(dbData.id, publicUrl, age).then(() => {
-        setCompletedCount(prev => {
-          const next = prev + 1
-          if (next === processingTargetRef.current) {
-            setStatus('completed')
-          }
-          return next
-        })
-        logger.info(`Completed processing ${file.name}`)
-      }).catch(err => {
-        logger.error(`Failed to process ${file.name}`, err)
+        status: 'processing' as const,
       })
+      .select()
+      .single()
 
+    if (dbError) throw dbError
+
+    if (isCancelled(id)) {
+      await supabase.from('images').delete().eq('id', dbData.id)
+      await supabase.storage.from('images').remove([filePath])
+      logger.info(`Cancelled upload of ${file.name}`)
+      return null
+    }
+
+    return { imageId: dbData.id as string, publicUrl }
+  }
+
+  const runGeneration = async (id: string) => {
+    const item = getItem(id)
+    if (!item?.imageId) return
+
+    try {
+      const coloringPageUrl = await requestColoringPageGeneration(
+        item.imageId,
+        item.originalUrl ?? '',
+        batchAgeRef.current
+      )
+      updateItem(id, { status: 'completed', coloringPageUrl, error: undefined })
+      logger.info(`Completed processing ${item.name}`)
     } catch (err) {
-      logger.error(`Upload error for ${file.name}`, err)
-      throw err
+      logger.error(`Failed to process ${item.name}`, err)
+      Sentry.captureException(err)
+      updateItem(id, {
+        status: 'generation_error',
+        error: errorMessage(err, 'Failed to generate coloring page'),
+      })
+      await setImageRecordStatus(item.imageId, 'error')
     }
   }
 
-  const requestColoringPageGeneration = async (imageId: string, imageUrl: string, age: number) => {
+  const setImageRecordStatus = async (imageId: string, nextStatus: 'processing' | 'error') => {
     try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
-
-      const accessToken = session?.access_token
-
-      if (!accessToken) {
-        throw new Error('Missing authenticated session')
-      }
-
-      const response = await fetch('/api/generate-coloring-page', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({ imageId, imageUrl, age }),
-      })
-
-      if (!response.ok) {
-        throw new Error('Failed to generate coloring page')
-      }
-
-      const result = await response.json()
-      
-      // Update the specific image in the array
-      setUploadedImages(prev => 
-        prev.map(img => 
-          img.id === imageId 
-            ? { ...img, coloringPageUrl: result.coloringPageUrl }
-            : img
-        )
-      )
-      
+      const { error: updateError } = await supabase
+        .from('images')
+        .update({ status: nextStatus, updated_at: new Date().toISOString() })
+        .eq('id', imageId)
+      if (updateError) throw updateError
     } catch (err) {
-      logger.error('Generation error', err)
-      throw err
+      logger.error(`Failed to mark image ${imageId} as ${nextStatus}`, err)
     }
+  }
+
+  const requestColoringPageGeneration = async (
+    imageId: string,
+    imageUrl: string,
+    age: number
+  ): Promise<string> => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession()
+
+    const accessToken = session?.access_token
+
+    if (!accessToken) {
+      throw new Error('Missing authenticated session')
+    }
+
+    const response = await fetch('/api/generate-coloring-page', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ imageId, imageUrl, age }),
+    })
+
+    const result = await response.json().catch(() => null)
+
+    if (!response.ok || !result?.coloringPageUrl) {
+      throw new Error(result?.error || 'Failed to generate coloring page')
+    }
+
+    return result.coloringPageUrl as string
+  }
+
+  const retryItem = async (id: string) => {
+    const item = getItem(id)
+    if (!item || !canRetryItem(item)) return
+
+    if (item.status === 'upload_error') {
+      updateItem(id, { status: 'queued', error: undefined })
+      pumpQueue()
+      return
+    }
+
+    if (!item.imageId) return
+    updateItem(id, { status: 'generating', error: undefined })
+    await setImageRecordStatus(item.imageId, 'processing')
+    await runGeneration(id)
+  }
+
+  const retryAllFailed = () => {
+    itemsRef.current
+      .filter(item => isFailedStatus(item.status))
+      .forEach(item => void retryItem(item.id))
+  }
+
+  const removeItem = (id: string) => {
+    const item = getItem(id)
+    if (!item) return
+    if (canCancelItem(item)) {
+      cancelledIdsRef.current.add(id)
+    } else if (!canRemoveItem(item)) {
+      return
+    }
+    commitItems(itemsRef.current.filter(entry => entry.id !== id))
+    pumpQueue()
   }
 
   const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault()
+    if (status !== 'idle') return
     const files = event.dataTransfer.files
     if (files && files.length > 0) {
       const mockEvent = { target: { files } } as React.ChangeEvent<HTMLInputElement>
@@ -267,22 +370,22 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
   }
 
   const resetUploader = () => {
-    setStatus('idle')
-    setUploadedImages([])
-    setProcessingCount(0)
-    setCompletedCount(0)
+    cancelledIdsRef.current.clear()
+    commitItems([])
     setError('')
     if (fileInputRef.current) {
       fileInputRef.current.value = ''
     }
   }
 
-
+  const finishWithFailures = () => {
+    onUploadCompleteRef.current?.()
+  }
   return (
     <div className="w-full" data-testid="image-uploader">
-      {error && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg">
-          <p className="text-red-600 text-sm">{error}</p>
+      {(error || failureMessage) && (
+        <div role="alert" className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-red-600 text-sm">{error || failureMessage}</p>
         </div>
       )}
 
@@ -292,6 +395,7 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
           ${status === 'idle' ? 'border-[#FFB3BA] bg-white/90 hover:border-[#FF6F91] hover:bg-[#FFE6EB] hover:shadow-[12px_12px_0_0_#FFB3BA]' : ''}
           ${status === 'uploading' || status === 'processing' ? 'border-[#FFD166] bg-[#FFF3BF] shadow-[10px_10px_0_0_#FFB84C]' : ''}
           ${status === 'completed' ? 'border-[#A0E7E5] bg-[#E0F7FA] shadow-[10px_10px_0_0_#55C6C0]' : ''}
+          ${status === 'partial' ? 'border-[#FFB3BA] bg-[#FFF5F7] shadow-[10px_10px_0_0_#FFB3BA]' : ''}
           ${status === 'error' ? 'border-red-300 bg-red-50 shadow-[10px_10px_0_0_rgba(239,68,68,0.35)]' : ''}
         `}
         onDrop={handleDrop}
@@ -417,23 +521,9 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
             <h3 className="mb-3 text-2xl font-extrabold text-[#3A2E39]">
               {status === 'uploading' ? 'Uploading your images...' : 'Creating your coloring pages...'}
             </h3>
-            <p className="mb-4 text-base font-semibold text-[#594144]">
-              {status === 'uploading'
-                ? `Processing ${processingCount} images`
-                : `Completed ${completedCount} of ${processingCount} images`
-              }
-            </p>
             <p className="mb-4 text-sm font-semibold text-[#7A5A5C]">
               Crafted with an age {targetAge} focus — {describeAgeStyle(targetAge)}
             </p>
-            {processingCount > 1 && (
-              <div className="mx-auto h-2 w-full max-w-xs rounded-full bg-white/60">
-                <div
-                  className="h-2 rounded-full bg-[#FF6F91] transition-all duration-300"
-                  style={{ width: `${(completedCount / processingCount) * 100}%` }}
-                />
-              </div>
-            )}
           </>
         )}
 
@@ -443,7 +533,7 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
               <ImageIcon className="h-10 w-10" />
             </div>
             <h3 className="mb-3 text-2xl font-extrabold text-[#3A2E39]">
-              {processingCount === 1 ? 'Coloring page created!' : `${processingCount} coloring pages created!`}
+              {summary.completed === 1 ? 'Coloring page created!' : `${summary.completed} coloring pages created!`}
             </h3>
             <p className="mb-6 text-base font-semibold text-[#594144]">
               Your images have been processed and are now available in your dashboard
@@ -460,21 +550,108 @@ export default function ImageUploader({ onUploadComplete }: ImageUploaderProps) 
           </>
         )}
 
-        {status === 'error' && (
+        {(status === 'partial' || status === 'error') && (
           <>
             <div className="mx-auto mb-6 flex h-20 w-20 items-center justify-center rounded-full border-4 border-white bg-red-400 text-white shadow-inner">
               <Upload className="h-10 w-10" />
             </div>
             <h3 className="mb-3 text-2xl font-extrabold text-red-600">
-              Something went wrong
+              {status === 'partial'
+                ? `${summary.completed} of ${summary.total} coloring pages created`
+                : 'Something went wrong'}
             </h3>
-            <button
-              onClick={resetUploader}
-              className="text-lg font-semibold text-[#FF6F91] underline-offset-4 hover:underline"
-            >
-              Try again
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <button
+                onClick={retryAllFailed}
+                className="rounded-full border-4 border-[#FFB3BA] bg-[#FF6F91] px-6 py-3 font-semibold text-white shadow-[8px_8px_0_0_#f2557b] transition-transform hover:translate-y-[-2px]"
+              >
+                Retry failed
+              </button>
+              {status === 'partial' && onUploadComplete && (
+                <button
+                  onClick={finishWithFailures}
+                  className="text-lg font-semibold text-[#3A2E39] underline-offset-4 hover:underline"
+                >
+                  Done
+                </button>
+              )}
+              <button
+                onClick={resetUploader}
+                className="text-lg font-semibold text-[#FF6F91] underline-offset-4 hover:underline"
+              >
+                Start over
+              </button>
+            </div>
           </>
+        )}
+
+        {summary.total > 0 && (
+          <div
+            className="mx-auto mt-6 w-full max-w-xl text-left"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <p
+              role="status"
+              aria-live="polite"
+              className="mb-2 text-center text-sm font-semibold text-[#594144]"
+              data-testid="upload-summary"
+            >
+              {describeSummary(summary)}
+            </p>
+            {summary.total > 1 && (
+              <div className="mx-auto mb-4 h-2 w-full max-w-xs rounded-full bg-white/60">
+                <div
+                  className="h-2 rounded-full bg-[#FF6F91] transition-all duration-300"
+                  style={{ width: `${(summary.settled / summary.total) * 100}%` }}
+                />
+              </div>
+            )}
+            <ul aria-label="Upload queue" className="space-y-2">
+              {items.map(item => (
+                <li
+                  key={item.id}
+                  data-testid="upload-queue-item"
+                  data-status={item.status}
+                  className="flex items-center gap-3 rounded-xl border-2 border-white/70 bg-white/80 px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[#3A2E39]">{item.name}</p>
+                    <p
+                      className={`text-xs font-medium ${isFailedStatus(item.status) ? 'text-red-600' : 'text-[#7A5A5C]'}`}
+                    >
+                      {ITEM_STATUS_LABELS[item.status]}
+                      {item.error && isFailedStatus(item.status) ? ` — ${item.error}` : ''}
+                    </p>
+                  </div>
+                  {(item.status === 'uploading' || item.status === 'generating') && (
+                    <Loader2 className="h-4 w-4 animate-spin text-[#FF6F91]" aria-hidden="true" />
+                  )}
+                  {canRetryItem(item) && (
+                    <button
+                      type="button"
+                      onClick={() => void retryItem(item.id)}
+                      aria-label={`Retry ${item.name}`}
+                      className="flex items-center gap-1 rounded-full border-2 border-[#FFB3BA] px-3 py-1 text-xs font-semibold text-[#FF6F91] hover:bg-[#FFE6EB]"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      Retry
+                    </button>
+                  )}
+                  {(canRemoveItem(item) || canCancelItem(item)) && (
+                    <button
+                      type="button"
+                      onClick={() => removeItem(item.id)}
+                      aria-label={`${canCancelItem(item) ? 'Cancel' : 'Remove'} ${item.name}`}
+                      className="flex items-center gap-1 rounded-full border-2 border-[#E5E0FF] px-3 py-1 text-xs font-semibold text-[#594144] hover:bg-[#F6F3FF]"
+                    >
+                      <X className="h-3 w-3" aria-hidden="true" />
+                      {canCancelItem(item) ? 'Cancel' : 'Remove'}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </div>
